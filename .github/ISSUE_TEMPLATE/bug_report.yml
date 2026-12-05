@@ -1,0 +1,32 @@
+name: Bug report
+description: Something doesn't work
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Include a public test link if you can (no copyrighted or private content).
+  - type: input
+    id: version
+    attributes:
+      label: ADM version and Windows version
+      placeholder: ADM 2.1.0, Windows 11 23H2
+  - type: input
+    id: browser
+    attributes:
+      label: Browser and extension version
+      placeholder: Edge 131, extension 1.1.0
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: "Relevant lines from %APPDATA%\\ADM\\adm.log (remove anything private)"
+      render: text

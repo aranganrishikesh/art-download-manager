@@ -1,0 +1,52 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Art Download Manager - extension settings</title>
+<style>
+  body { font: 14px/1.45 "Segoe UI", system-ui, sans-serif; color: #1f2328; max-width: 720px; margin: 32px auto; padding: 0 20px; }
+  h1 { font-size: 20px; display: flex; align-items: center; gap: 10px; }
+  h1 img { width: 32px; }
+  fieldset { border: 1px solid #e3e7ee; border-radius: 8px; padding: 14px 16px; margin: 0 0 16px; }
+  legend { font-weight: 600; padding: 0 6px; }
+  label { display: block; margin: 6px 0; }
+  input[type=number] { width: 90px; }
+  textarea { width: 100%; min-height: 70px; font: 13px ui-monospace, Consolas, monospace; }
+  .muted { color: #5f6670; font-size: 13px; }
+  button { font: inherit; border-radius: 6px; border: 1px solid #1f6feb; background: #1f6feb; color: #fff; padding: 6px 14px; cursor: pointer; }
+  #saved { color: #2f9e44; margin-left: 10px; }
+</style>
+</head>
+<body>
+  <h1><img src="icons/icon48.png" alt="">Art Download Manager</h1>
+
+  <fieldset>
+    <legend>Connection</legend>
+    <label>ADM app port <input type="number" id="port" min="1024" max="65535"></label>
+    <div class="muted">Must match ADM → Options → Browser. Default 6801.</div>
+  </fieldset>
+
+  <fieldset>
+    <legend>Downloads</legend>
+    <label><input type="checkbox" id="intercept"> Take over browser downloads of these file types</label>
+    <div id="exts" class="muted"></div>
+    <div class="muted">The list comes from the ADM app (Options → File Types) and updates automatically.</div>
+    <label><input type="checkbox" id="magnets"> Send <code>magnet:</code> links to ADM (peer-to-peer)</label>
+    <label>Don't take over files smaller than <input type="number" id="minKB" min="0"> KB</label>
+    <label>Never take over downloads from these sites (one per line):
+      <textarea id="neverSites" placeholder="example.com"></textarea></label>
+  </fieldset>
+
+  <fieldset>
+    <legend>Video panel</legend>
+    <label><input type="checkbox" id="panel"> Show “Download this video” over video players</label>
+    <label>Hide the panel on these sites (one per line):
+      <textarea id="panelOffSites"></textarea></label>
+    <div class="muted">DRM-protected videos (Netflix, Prime Video, Disney+, Spotify…) are detected and cannot be downloaded.</div>
+  </fieldset>
+
+  <button id="save">Save</button><span id="saved"></span>
+  <script src="common.js"></script>
+  <script src="options.js"></script>
+</body>
+</html>

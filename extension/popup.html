@@ -1,0 +1,35 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <header>
+    <img src="icons/icon32.png" alt="">
+    <div>
+      <div class="title">Art Download Manager</div>
+      <div id="status" class="status">Checking…</div>
+    </div>
+    <button id="connect" class="ghost" hidden>Connect</button>
+  </header>
+
+  <section class="toggles">
+    <label><input type="checkbox" id="enabled"> Integration on</label>
+    <label><input type="checkbox" id="intercept"> Take over browser downloads</label>
+    <label><input type="checkbox" id="panel"> Show “Download this video” panel</label>
+  </section>
+
+  <section>
+    <div class="h">Media on this page</div>
+    <div id="media" class="list"><div class="muted">Looking…</div></div>
+  </section>
+
+  <footer>
+    <button id="all">Download all links…</button>
+    <a href="#" id="options">Settings</a>
+  </footer>
+  <script src="common.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>

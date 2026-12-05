@@ -1,0 +1,25 @@
+* { box-sizing: border-box; }
+body { margin: 0; width: 340px; font: 13px/1.35 "Segoe UI", system-ui, sans-serif; color: #1f2328; background: #fff; }
+header { display: flex; align-items: center; gap: 10px; padding: 12px 14px; background: #f3f6fb; border-bottom: 1px solid #e3e7ee; }
+header img { width: 28px; height: 28px; }
+header > div { flex: 1; }
+.title { font-weight: 600; font-size: 15px; }
+.status { font-size: 12px; color: #5f6670; }
+.status.ok { color: #2f9e44; }
+.status.bad { color: #c92a2a; }
+section { padding: 10px 14px; border-bottom: 1px solid #eef0f3; }
+.toggles label { display: flex; align-items: center; gap: 8px; padding: 3px 0; cursor: pointer; }
+.h { font-weight: 600; margin-bottom: 6px; }
+.list { max-height: 260px; overflow: auto; }
+.row { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-top: 1px solid #f1f2f4; }
+.row:first-child { border-top: 0; }
+.row .label { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row.off .label { color: #8a8f98; }
+.muted { color: #5f6670; }
+.err { color: #c92a2a; }
+button { font: inherit; cursor: pointer; border-radius: 6px; border: 1px solid #1f6feb; background: #1f6feb; color: #fff; padding: 5px 10px; }
+button:hover { background: #2f7dff; }
+button.ghost { background: #fff; color: #1f6feb; }
+button:disabled { opacity: .5; cursor: default; }
+footer { display: flex; align-items: center; justify-content: space-between; padding: 10px 14px; }
+footer a { color: #1f6feb; text-decoration: none; }

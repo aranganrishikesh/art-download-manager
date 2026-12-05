@@ -1,0 +1,41 @@
+feature,area,priority,original,clone,notes
+Multi-connection segmented download,engine,must,yes,yes,up to 16 connections
+Dynamic segmentation (re-split largest remaining part),engine,must,yes,yes,
+Pause and resume (survives restart),engine,must,yes,yes,segments persisted
+Single-connection fallback when no Range support,engine,must,yes,yes,
+Redirects + Content-Disposition filenames,engine,must,yes,yes,
+Cookies / referrer / user agent from browser,engine,must,yes,yes,
+Browser download interception,extension,must,yes,yes,falls back to browser if app is offline
+Context menu Download with app,extension,must,yes,yes,link / video / audio / image
+Video download panel over players,extension,must,yes,yes,
+Media sniffing (mp4 webm mp3 m3u8 mpd),extension,must,yes,yes,
+HLS download (TS + fMP4 + byte ranges),video,must,yes,yes,
+HLS AES-128 streams,video,must,yes,yes,
+DASH download (template/timeline/list/base),video,must,yes,yes,
+Quality picker,video,must,yes,yes,
+Main window list with categories,gui,must,yes,yes,v2: native exe + Edge app-mode window + tray icon
+Download progress window,gui,must,yes,yes,with segment map + connections table
+Download categories by file type,organise,should,yes,yes,
+Queue with max concurrent downloads,organise,should,yes,yes,
+Scheduler (start/stop time),organise,should,yes,yes,
+Shut down when queue finishes,organise,should,yes,yes,Windows only
+Speed limiter (global + per download),engine,should,yes,yes,
+Clipboard monitoring,gui,should,yes,no,removed in v2: clipboard reading is an antivirus trigger for unsigned apps
+Download All links from page,extension,should,yes,yes,
+Mux audio+video with ffmpeg,video,should,yes,yes,needs ffmpeg on PATH
+Live HLS recording,video,should,yes,yes,until stopped
+DRM detection with clear message,video,should,yes,yes,
+Safe localhost bridge (origin approval),extension,should,no,yes,blocks web pages from driving the app
+File types synced from app to extension,extension,should,no,yes,
+Single instance,gui,should,yes,yes,
+Dark theme,gui,could,yes,yes,
+Drag and drop links,gui,could,yes,no,Tk has no native DnD
+Proxy support,engine,could,yes,yes,HTTP/HTTPS proxy
+Basic auth,engine,could,yes,yes,
+Download limits per hour,engine,could,yes,no,
+Firefox extension,extension,could,yes,no,Chromium only for now
+Web site grabber/spider,grabber,skip,yes,skip,separate product-sized feature
+Antivirus check after download,engine,skip,yes,skip,Windows SmartScreen already scans
+FTP / MMS protocols,engine,skip,yes,skip,
+DRM-protected video decryption,video,skip,no,skip,illegal circumvention; IDM also refuses
+IDM name / logo / skins,brand,skip,yes,skip,trademarked; ADM is its own brand

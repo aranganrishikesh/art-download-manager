@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<title>Art Download Manager</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="icon.png">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div id="main" hidden>
+  <header class="toolbar" id="toolbar"></header>
+  <div class="banner" id="banner" hidden>
+    <span>Connect your browser so downloads and videos go straight to ADM.</span>
+    <button class="btn primary sm" data-act="extension">Install browser extension</button>
+    <button class="btn ghost sm" data-act="hide-banner">Not now</button>
+  </div>
+  <div class="body">
+    <nav class="sidebar" id="sidebar"></nav>
+    <section class="content">
+      <div class="table-wrap" id="tableWrap">
+        <table class="list" id="list">
+          <thead><tr id="thead"></tr></thead>
+          <tbody id="tbody"></tbody>
+        </table>
+        <div class="empty" id="empty" hidden>
+          <div class="empty-icon"></div>
+          <h3>No downloads yet</h3>
+          <p>Click a download link in your browser, use <b>Download this video</b> on a player,<br>or press <b>Add URL</b>.</p>
+        </div>
+      </div>
+      <div class="details" id="details" hidden></div>
+    </section>
+  </div>
+  <footer class="statusbar" id="statusbar"></footer>
+</div>
+<div id="standalone" hidden></div>
+<div id="modalRoot"></div>
+<div id="menu" class="ctxmenu" hidden></div>
+<div id="toasts"></div>
+<script src="app.js"></script>
+</body>
+</html>

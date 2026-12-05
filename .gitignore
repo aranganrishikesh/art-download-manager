@@ -1,0 +1,13 @@
+# build output
+/dist/
+/ADM.exe
+/adm
+*.exe
+# Python / test leftovers
+__pycache__/
+*.pyc
+# OS / editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

@@ -1,0 +1,33 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+      - name: Test
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg && go test -count=1 ./...
+      - name: Build
+        run: |
+          mkdir dist
+          GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "-H=windowsgui -buildid=" -o dist/ADM.exe ./cmd/adm
+          (cd extension && zip -r ../dist/ADM-browser-extension.zip .)
+          (cd dist && sha256sum ADM.exe ADM-browser-extension.zip > SHA256SUMS.txt)
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          notes=$(awk "/^## \[${GITHUB_REF_NAME#v}\]/{f=1;next} /^## \[/{f=0} f" CHANGELOG.md)
+          gh release create "$GITHUB_REF_NAME" dist/* --title "Art Download Manager $GITHUB_REF_NAME" --notes "$notes
+
+          SHA-256 checksums are in SHA256SUMS.txt."
