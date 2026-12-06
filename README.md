@@ -8,6 +8,13 @@ peer-to-peer (BitTorrent).<br>
 A single small <code>.exe</code> for Windows, written in Go with no third-party dependencies. Open source under the MIT license.
 </p>
 
+<p align="center">
+<a href="https://github.com/aranganrishikesh/art-download-manager/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/aranganrishikesh/art-download-manager"></a>
+<a href="https://github.com/aranganrishikesh/art-download-manager/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/aranganrishikesh/art-download-manager/actions/workflows/ci.yml/badge.svg"></a>
+<a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-blue"></a>
+<a href="https://github.com/aranganrishikesh/art-download-manager/releases"><img alt="Downloads" src="https://img.shields.io/github/downloads/aranganrishikesh/art-download-manager/total"></a>
+</p>
+
 <p align="center"><img src="docs/screenshots/main-window.png" width="820" alt="Art Download Manager main window"></p>
 
 ## Features
@@ -51,7 +58,7 @@ A single small <code>.exe</code> for Windows, written in Go with no third-party 
 ## Build from source
 
 ```sh
-git clone https://github.com/Sidg99/art-download-manager.git
+git clone https://github.com/aranganrishikesh/art-download-manager.git
 cd art-download-manager
 ```
 
@@ -97,9 +104,18 @@ DRM. Read [docs/LEGAL.md](docs/LEGAL.md) before you publish builds or browser-st
 
 Art Download Manager is an independent project. It is not affiliated with, or endorsed by, the makers of any other download manager.
 
+## Feedback and help
+
+- **Found a bug or want a feature?** Click **Feedback** in ADM's status bar or the extension popup, or open an
+  [issue](https://github.com/aranganrishikesh/art-download-manager/issues/new/choose).
+- **Questions, ideas and show-and-tell:** [Discussions](https://github.com/aranganrishikesh/art-download-manager/discussions).
+- If ADM saves you time, a ⭐ on GitHub helps other people find it.
+
 ## Contributing
 
-Bug reports, ideas and pull requests are welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.md). Please follow the
+Bug reports, ideas and pull requests are welcome. Issues labelled
+[`good first issue`](https://github.com/aranganrishikesh/art-download-manager/labels/good%20first%20issue) are a
+good place to start. Start with [CONTRIBUTING.md](CONTRIBUTING.md). Please follow the
 [Code of Conduct](CODE_OF_CONDUCT.md), and report security problems privately as described in [SECURITY.md](SECURITY.md).
 
 ## License

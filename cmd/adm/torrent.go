@@ -14,7 +14,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Sidg99/art-download-manager/internal/bt"
+	"github.com/aranganrishikesh/art-download-manager/internal/bt"
 )
 
 func torrentsDir() string {

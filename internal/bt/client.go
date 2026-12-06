@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-const Version = "2.1.0"
+const Version = "2.1.1"
 
 type Config struct {
 	ListenPort   int // TCP for peers + UDP for the DHT; 0 = pick one

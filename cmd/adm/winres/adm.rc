@@ -1,8 +1,8 @@
 1 ICON "adm.ico"
 1 24 "adm.manifest"
 1 VERSIONINFO
-FILEVERSION 2,1,0,0
-PRODUCTVERSION 2,1,0,0
+FILEVERSION 2,1,1,0
+PRODUCTVERSION 2,1,1,0
 FILEFLAGSMASK 0x3f
 FILEFLAGS 0x0
 FILEOS 0x40004
@@ -15,12 +15,12 @@ BEGIN
     BEGIN
       VALUE "CompanyName", "Art Download Manager contributors"
       VALUE "FileDescription", "Art Download Manager"
-      VALUE "FileVersion", "2.1.0.0"
+      VALUE "FileVersion", "2.1.1.0"
       VALUE "InternalName", "ADM"
       VALUE "LegalCopyright", "Copyright (C) 2026 Art Download Manager contributors. MIT License."
       VALUE "OriginalFilename", "ADM.exe"
       VALUE "ProductName", "Art Download Manager"
-      VALUE "ProductVersion", "2.1.0"
+      VALUE "ProductVersion", "2.1.1"
       VALUE "Comments", "Open-source download manager (MIT)"
     END
   END

@@ -9,6 +9,7 @@ if (qs.get("t")) {
 }
 
 // ---------------------------------------------------------------- helpers
+const FEEDBACK_URL = "https://github.com/aranganrishikesh/art-download-manager/issues/new/choose";
 const $ = (s, r = document) => r.querySelector(s);
 function h(tag, attrs = {}, ...kids) {
   const e = document.createElement(tag);
@@ -308,6 +309,7 @@ function renderStatus() {
     h("span", { class: "grow" }),
     h("span", {}, st.ffmpeg ? "ffmpeg ✓" : "ffmpeg not found"),
     h("span", {}, "Art Download Manager " + (st.version || "")),
+    h("a", { href: FEEDBACK_URL, target: "_blank", rel: "noopener", title: "Report a bug or suggest a feature on GitHub" }, "Feedback"),
   ].filter(Boolean));
   const one = selected();
   for (const b of document.querySelectorAll(".tb[data-act]")) {

@@ -12,7 +12,7 @@ import (
 const (
 	AppName     = "ADM" // short name: folders, API and file names
 	AppFullName = "Art Download Manager"
-	AppVersion  = "2.1.0"
+	AppVersion  = "2.1.1"
 )
 
 var categories = map[string][]string{

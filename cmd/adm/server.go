@@ -17,7 +17,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	adm "github.com/Sidg99/art-download-manager"
+	adm "github.com/aranganrishikesh/art-download-manager"
 	"io"
 	"io/fs"
 	"net"

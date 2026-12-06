@@ -5,6 +5,13 @@ All notable changes to Art Download Manager (ADM). The format follows [Keep a Ch
 
 ## [Unreleased]
 
+## [2.1.1] - 2026-12-06
+### Added
+- **Feedback** link in the app's status bar and in the extension popup. It opens the GitHub issue chooser.
+### Changed
+- The repository moved to `github.com/aranganrishikesh/art-download-manager`, and the Go module path changed to match.
+  Old GitHub links redirect.
+
 ## [2.1.0] - 2026-12-05
 ### Added
 - Peer-to-peer downloads (BitTorrent): magnet links and `.torrent` files from the browser, from Add URL, or from

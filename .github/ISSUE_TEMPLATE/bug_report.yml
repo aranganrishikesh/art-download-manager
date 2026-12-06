@@ -18,7 +18,7 @@ body:
     id: version
     attributes:
       label: ADM version and Windows version
-      placeholder: ADM 2.1.0, Windows 11 23H2
+      placeholder: ADM 2.1.1, Windows 11 23H2
   - type: input
     id: browser
     attributes:

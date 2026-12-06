@@ -1,5 +1,8 @@
 blank_issues_enabled: false
 contact_links:
+  - name: Question or idea
+    url: https://github.com/aranganrishikesh/art-download-manager/discussions
+    about: Ask a question, share an idea or show what you use ADM for
   - name: Security problem
     url: https://docs.github.com/en/code-security/security-advisories/guidance-on-reporting-and-writing-information-about-vulnerabilities/privately-reporting-a-security-vulnerability
     about: Please report security issues privately (see SECURITY.md)
