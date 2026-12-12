@@ -10,33 +10,44 @@ async function send(msg) {
 function setStatus(c) {
   const s = $("status");
   $("connect").hidden = true;
-  if (!c.online) {
-    s.textContent = "ADM app is not running (downloads stay in the browser)";
-    s.className = "status bad";
+  let text, cls;
+  if (!c || !c.online) {
+    text = "ADM isn't running. Downloads stay in the browser.";
+    cls = "status bad";
   } else if (!c.approved) {
-    s.textContent = "Not connected yet. Click Connect, then allow it in ADM.";
-    s.className = "status bad";
+    text = "Not connected yet. Click Connect, then allow it in ADM.";
+    cls = "status bad";
     $("connect").hidden = false;
   } else {
-    s.textContent = "Connected to ADM " + (c.version || "");
-    s.className = "status ok";
+    text = "Connected to ADM " + (c.version || "");
+    cls = "status ok";
   }
+  s.className = cls;
+  s.lastChild.textContent = text;
+}
+
+function msgRow(text, cls) {
+  const d = document.createElement("div");
+  d.className = (cls || "muted") + " pad";
+  d.textContent = text;
+  return d;
 }
 
 async function loadMedia() {
   const box = $("media");
   if (!tab || !/^https?:/.test(tab.url || "")) {
-    box.innerHTML = '<div class="muted">Open a web page to see its videos.</div>';
+    box.replaceChildren(msgRow("Open a web page to see its videos."));
     return;
   }
   try {
     const r = await send({ type: "getMedia", tabId: tab.id });
-    box.innerHTML = "";
+    const usable = r.entries.filter((e) => e.media && !e.drm).length;
+    $("count").textContent = usable ? String(usable) : "";
     if (!r.entries.length) {
-      box.innerHTML = '<div class="muted">No video or audio detected yet. Start playing it, then reopen this.</div>';
+      box.replaceChildren(msgRow("No video or audio yet. Start playing it, then open this again."));
       return;
     }
-    for (const e of r.entries) {
+    box.replaceChildren(...r.entries.map((e) => {
       const row = document.createElement("div");
       row.className = "row" + (e.drm ? " off" : "");
       const label = document.createElement("div");
@@ -49,38 +60,38 @@ async function loadMedia() {
         b.textContent = "Download";
         b.onclick = async () => {
           b.disabled = true;
+          b.textContent = "Sending…";
           try {
             await send({ type: "download", entry: e, tabId: tab.id });
-            b.textContent = "Sent ✓";
+            b.textContent = "Sent";
           } catch (err) {
             b.disabled = false;
+            b.textContent = "Download";
             label.textContent = err.message;
             label.className = "label err";
           }
         };
         row.append(b);
       }
-      box.append(row);
-    }
+      return row;
+    }));
   } catch (err) {
-    box.innerHTML = "";
-    const d = document.createElement("div");
-    d.className = "err";
-    d.textContent = err.message;
-    box.append(d);
+    box.replaceChildren(msgRow(err.message, "err"));
   }
 }
 
 async function init() {
-  [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-  const s = await admGetSettings();
+  // everything below starts at once; nothing waits for the connection check
+  const tabP = chrome.tabs.query({ active: true, currentWindow: true });
+  const [s, cached] = await Promise.all([admGetSettings(), chrome.storage.local.get("admClient")]);
   for (const k of ["enabled", "intercept", "panel"]) {
     $(k).checked = !!s[k];
     $(k).onchange = () => admSaveSettings({ [k]: $(k).checked });
   }
+  if (cached.admClient) setStatus(cached.admClient); // last known state, replaced in a moment
   $("options").onclick = (e) => { e.preventDefault(); chrome.runtime.openOptionsPage(); };
   $("connect").onclick = async () => {
-    $("status").textContent = "Switch to the ADM window and click Yes…";
+    $("status").lastChild.textContent = "Switch to the ADM window and click Yes…";
     const r = await send({ type: "connect" });
     setStatus(r.client);
     loadMedia();
@@ -88,13 +99,13 @@ async function init() {
   $("all").onclick = async () => {
     try {
       const r = await send({ type: "downloadAll", tabId: tab.id });
-      $("all").textContent = `Sent ${r.count} links ✓`;
+      $("all").textContent = `Sent ${r.count} links`;
     } catch (err) {
       $("all").textContent = err.message.slice(0, 40);
     }
   };
-  const st = await send({ type: "status", force: true });
-  setStatus(st.client);
+  [tab] = await tabP;
+  send({ type: "status", force: true }).then((st) => setStatus(st.client), () => setStatus(null));
   loadMedia();
 }
 init();

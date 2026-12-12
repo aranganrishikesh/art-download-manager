@@ -16,13 +16,15 @@ jobs:
         with:
           go-version: "1.24"
       - name: Test
-        run: sudo apt-get update && sudo apt-get install -y ffmpeg && go test -count=1 ./...
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg nsis && go test -count=1 ./...
       - name: Build
         run: |
           mkdir dist
+          version="${GITHUB_REF_NAME#v}"
           GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "-H=windowsgui -buildid=" -o dist/ADM.exe ./cmd/adm
+          makensis -V2 -DVERSION="$version" installer/adm.nsi
           (cd extension && zip -r ../dist/ADM-browser-extension.zip .)
-          (cd dist && sha256sum ADM.exe ADM-browser-extension.zip > SHA256SUMS.txt)
+          (cd dist && sha256sum ADM-Setup-*.exe ADM.exe ADM-browser-extension.zip > SHA256SUMS.txt)
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
@@ -30,4 +32,5 @@ jobs:
           notes=$(awk "/^## \[${GITHUB_REF_NAME#v}\]/{f=1;next} /^## \[/{f=0} f" CHANGELOG.md)
           gh release create "$GITHUB_REF_NAME" dist/* --title "Art Download Manager $GITHUB_REF_NAME" --notes "$notes
 
-          SHA-256 checksums are in SHA256SUMS.txt."
+          **Install:** download ADM-Setup-${GITHUB_REF_NAME#v}.exe and run it (no administrator rights needed).
+ADM.exe is the portable version (no install). SHA-256 checksums are in SHA256SUMS.txt."

@@ -125,9 +125,15 @@ func (it *Item) copyData() ItemData {
 func (it *Item) View() ItemView {
 	it.mu.Lock()
 	defer it.mu.Unlock()
-	v := ItemView{ItemData: it.copyData(), Runtime: it.rt}
-	v.Runtime.Conns = append([]Conn(nil), it.rt.Conns...)
-	v.Headers = nil // keep cookies out of the UI
+	d := it.d
+	d.Headers = nil  // keep cookies out of the UI
+	d.Segments = nil // resume data: big, and the UI draws from Conns instead
+	v := ItemView{ItemData: d, Runtime: it.rt}
+	if isActive(it.d.Status) {
+		v.Runtime.Conns = append([]Conn(nil), it.rt.Conns...)
+	} else {
+		v.Runtime.Conns = nil
+	}
 	if v.Size > 0 {
 		v.Progress = float64(v.Downloaded) / float64(v.Size)
 		if v.Progress > 1 {

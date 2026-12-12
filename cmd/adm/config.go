@@ -12,7 +12,7 @@ import (
 const (
 	AppName     = "ADM" // short name: folders, API and file names
 	AppFullName = "Art Download Manager"
-	AppVersion  = "2.1.1"
+	AppVersion  = "2.2.0"
 )
 
 var categories = map[string][]string{
@@ -111,7 +111,7 @@ func defaultSettings() Settings {
 		ShowCompleteNotice: true,
 		PreferredQuality:   "best",
 		StreamConnections:  6,
-		Theme:              "light",
+		Theme:              "system",
 		Schedule:           Schedule{Start: "02:00", OnFinish: "nothing"},
 		P2PEnabled:         true,
 		P2PPort:            6881,
@@ -201,8 +201,8 @@ func (c *Config) sanitize() {
 	if s.ShareTrackers == nil {
 		s.ShareTrackers = []string{}
 	}
-	if s.Theme != "dark" {
-		s.Theme = "light"
+	if s.Theme != "dark" && s.Theme != "light" {
+		s.Theme = "system" // follow Windows' light/dark setting
 	}
 }
 

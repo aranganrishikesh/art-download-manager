@@ -2,31 +2,32 @@
 <html>
 <head>
 <meta charset="utf-8">
+<meta name="color-scheme" content="light dark">
 <link rel="stylesheet" href="popup.css">
 </head>
 <body>
   <header>
     <img src="icons/icon32.png" alt="">
-    <div>
+    <div class="who">
       <div class="title">Art Download Manager</div>
-      <div id="status" class="status">Checking…</div>
+      <div id="status" class="status"><i></i><span>Checking…</span></div>
     </div>
     <button id="connect" class="ghost" hidden>Connect</button>
   </header>
 
-  <section class="toggles">
-    <label><input type="checkbox" id="enabled"> Integration on</label>
-    <label><input type="checkbox" id="intercept"> Take over browser downloads</label>
-    <label><input type="checkbox" id="panel"> Show “Download this video” panel</label>
+  <section>
+    <div class="h"><span>On this page</span><span id="count" class="muted"></span></div>
+    <div id="media" class="list"><div class="muted pad">Looking for video and audio…</div></div>
   </section>
 
-  <section>
-    <div class="h">Media on this page</div>
-    <div id="media" class="list"><div class="muted">Looking…</div></div>
+  <section class="toggles">
+    <label><span>Send downloads to ADM</span><input type="checkbox" id="intercept" role="switch"></label>
+    <label><span>“Download this video” button on players</span><input type="checkbox" id="panel" role="switch"></label>
+    <label><span>ADM integration on</span><input type="checkbox" id="enabled" role="switch"></label>
   </section>
 
   <footer>
-    <button id="all">Download all links…</button>
+    <button id="all" class="ghost">Download all links…</button>
     <span><a href="https://github.com/aranganrishikesh/art-download-manager/issues/new/choose" target="_blank" rel="noopener" id="feedback">Feedback</a> · <a href="#" id="options">Settings</a></span>
   </footer>
   <script src="common.js"></script>

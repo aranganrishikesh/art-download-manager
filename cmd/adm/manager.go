@@ -29,6 +29,7 @@ type Manager struct {
 	firedStop    string
 	dirty        bool
 	quit         chan struct{}
+	shutOnce     sync.Once
 
 	p2p p2p
 
@@ -479,7 +480,9 @@ func (m *Manager) ActiveCount() int {
 	return m.downloadingLocked()
 }
 
-func (m *Manager) Shutdown() {
+func (m *Manager) Shutdown() { m.shutOnce.Do(m.shutdown) }
+
+func (m *Manager) shutdown() {
 	close(m.quit)
 	m.mu.Lock()
 	tasks := make([]Task, 0, len(m.tasks))
@@ -511,6 +514,7 @@ func (m *Manager) loop() {
 	tk := time.NewTicker(time.Second)
 	defer tk.Stop()
 	wasBusy := false
+	lastSave := time.Now()
 	for {
 		select {
 		case <-m.quit:
@@ -543,7 +547,10 @@ func (m *Manager) loop() {
 		m.mu.Lock()
 		dirty := m.dirty
 		m.mu.Unlock()
-		if dirty {
+		// progress marks the list dirty twice a second; writing it every few seconds is
+		// plenty (finished, paused and failed downloads are saved straight away)
+		if dirty && time.Since(lastSave) >= 3*time.Second {
+			lastSave = time.Now()
 			m.Save()
 		}
 	}

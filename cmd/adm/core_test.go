@@ -171,6 +171,32 @@ func TestSegmentedDownload(t *testing.T) {
 	}
 }
 
+// Many connections on a fast server: writes run outside the task lock, so this
+// checks that splits never let two connections corrupt or double-count bytes.
+func TestSegmentedFastIntegrity(t *testing.T) {
+	m, cfg := newMgr(t)
+	cfg.Update(func(s *Settings) { s.Connections = 16 })
+	for round := 0; round < 3; round++ {
+		name := fmt.Sprintf("fast%d.dat", round)
+		blob := writeRand(t, name, 24*1024*1024+round*7777)
+		it := m.NewItem(base+"/"+name, NewItemOpts{})
+		m.Add(it, true)
+		if !waitFor(t, 60*time.Second, done(it)) {
+			t.Fatal("timeout")
+		}
+		d := it.Data()
+		if d.Status != StComplete {
+			t.Fatalf("status %s: %s", d.Status, d.Error)
+		}
+		if d.Downloaded != int64(len(blob)) {
+			t.Errorf("downloaded counter %d, want %d", d.Downloaded, len(blob))
+		}
+		if fileSum(t, it.Path()) != sum(blob) {
+			t.Fatal("checksum mismatch")
+		}
+	}
+}
+
 func TestPauseResumeAcrossRestart(t *testing.T) {
 	m, cfg := newMgr(t)
 	blob := writeRand(t, "movie.mp4", 8*1024*1024)

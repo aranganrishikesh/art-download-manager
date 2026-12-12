@@ -66,6 +66,7 @@ var (
 	comdlg32                = syscall.NewLazyDLL("comdlg32.dll")
 	pGetOpenFileNameW       = comdlg32.NewProc("GetOpenFileNameW")
 	pGetModuleHandleW       = kernel32.NewProc("GetModuleHandleW")
+	pCreateMutexW           = kernel32.NewProc("CreateMutexW")
 	pCoInitializeEx         = ole32.NewProc("CoInitializeEx")
 	pCoUninitialize         = ole32.NewProc("CoUninitialize")
 	pCoTaskMemFree          = ole32.NewProc("CoTaskMemFree")
@@ -74,6 +75,8 @@ var (
 
 const (
 	wmDestroy       = 0x0002
+	wmQueryEndSess  = 0x0011
+	wmEndSession    = 0x0016
 	wmCommand       = 0x0111
 	wmNull          = 0x0000
 	wmUser          = 0x0400
@@ -547,6 +550,13 @@ var wndProc = syscall.NewCallback(func(hwnd, umsg, wparam, lparam uintptr) uintp
 	case umsg == wmDestroy:
 		pPostQuitMessage.Call(0)
 		return 0
+	case umsg == wmQueryEndSess:
+		return 1 // fine to sign out; we save on WM_ENDSESSION
+	case umsg == wmEndSession:
+		if wparam != 0 && onEndSession != nil {
+			onEndSession()
+		}
+		return 0
 	case taskbarCreated != 0 && umsg == taskbarCreated:
 		addTrayIcon() // Explorer restarted
 		return 0
@@ -556,6 +566,8 @@ var wndProc = syscall.NewCallback(func(hwnd, umsg, wparam, lparam uintptr) uintp
 })
 
 func runMainLoop(app *App) {
+	// lets the installer and uninstaller see that ADM is running
+	pCreateMutexW.Call(0, 0, uintptr(unsafe.Pointer(u16("ArtDownloadManager.Running"))))
 	hinst, _, _ := pGetModuleHandleW.Call(0)
 	cls := u16("ADMTrayWindow")
 	wc := wndClassEx{LpfnWndProc: wndProc, HInstance: hinst, LpszClassName: cls}

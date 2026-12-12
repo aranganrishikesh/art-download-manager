@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -21,7 +22,15 @@ import (
 	"time"
 )
 
-const chunk = 64 * 1024
+// chunk is the largest single read+write a connection does. Writes happen
+// outside the task lock, so split() keeps at least one chunk in front of a
+// running connection: a write in flight can never cross into a new segment.
+const (
+	chunk   = 256 * 1024
+	minFill = 32 * 1024 // gather at least this much before touching the disk
+)
+
+var bufPool = sync.Pool{New: func() any { b := make([]byte, chunk); return &b }}
 
 type Task interface {
 	Run() error
@@ -103,11 +112,20 @@ type ProbeInfo struct {
 }
 
 func httpProbe(ctx context.Context, n *Net, rawurl string, headers map[string]string) (ProbeInfo, error) {
+	info, resp, err := httpProbeKeep(ctx, n, rawurl, headers)
+	if resp != nil {
+		resp.Body.Close()
+	}
+	return info, err
+}
+
+// httpProbeKeep checks a link and also returns the open response (bytes 0-),
+// so the download can carry on reading it instead of connecting again.
+func httpProbeKeep(ctx context.Context, n *Net, rawurl string, headers map[string]string) (ProbeInfo, *http.Response, error) {
 	resp, err := n.Open(ctx, rawurl, headers, 0, -1)
 	if err != nil {
-		return ProbeInfo{}, err
+		return ProbeInfo{}, nil, err
 	}
-	defer resp.Body.Close()
 	info := ProbeInfo{FinalURL: resp.Request.URL.String(), Size: -1}
 	if resp.StatusCode == 206 {
 		cr := resp.Header.Get("Content-Range")
@@ -127,7 +145,7 @@ func httpProbe(ctx context.Context, n *Net, rawurl string, headers map[string]st
 		ct = ct[:i]
 	}
 	info.ContentType = strings.ToLower(strings.TrimSpace(ct))
-	return info, nil
+	return info, resp, nil
 }
 
 // ---------------------------------------------------------------------------
@@ -152,6 +170,29 @@ type HttpTask struct {
 	url    string
 	ranged bool
 	part   string
+	first  *http.Response // response of the link check (bytes 0-), handed to the first connection
+}
+
+// takeFirst returns the link-check response if a connection starts at byte 0.
+func (t *HttpTask) takeFirst(start int64) *http.Response {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	r := t.first
+	if r == nil || start != 0 {
+		return nil
+	}
+	t.first = nil
+	return r
+}
+
+func (t *HttpTask) dropFirst() {
+	t.mu.Lock()
+	r := t.first
+	t.first = nil
+	t.mu.Unlock()
+	if r != nil {
+		r.Body.Close()
+	}
 }
 
 func NewHttpTask(it *Item, cfg Settings, n *Net, global *RateLimiter, notify func(*Item)) *HttpTask {
@@ -171,10 +212,17 @@ func (t *HttpTask) Run() error {
 	it.Unlock()
 	t.notify(it)
 
-	info, err := retry(&t.taskBase, func() (ProbeInfo, error) { return httpProbe(t.ctx, t.net, startURL, headers) })
+	var firstResp *http.Response
+	info, err := retry(&t.taskBase, func() (ProbeInfo, error) {
+		i, r, err := httpProbeKeep(t.ctx, t.net, startURL, headers)
+		firstResp = r
+		return i, err
+	})
 	if err != nil {
 		return err
 	}
+	t.first = firstResp
+	defer t.dropFirst()
 
 	it.Lock()
 	if strings.HasPrefix(info.ContentType, "text/html") && info.Size < 200_000 && len(it.d.Segments) == 0 {
@@ -218,6 +266,7 @@ func (t *HttpTask) Run() error {
 			}
 		}
 		downloaded = size - left
+		t.dropFirst() // resuming in the middle: the 0- response is no use
 	} else {
 		f, err := os.Create(t.part)
 		if err != nil {
@@ -361,7 +410,7 @@ func (t *HttpTask) split(minSplit int64) bool {
 			best = s
 		}
 	}
-	if best == nil || best.remaining() < 2*minSplit+chunk {
+	if best == nil || best.remaining() < 2*minSplit+2*chunk {
 		return false
 	}
 	mid := best.pos + chunk + (best.remaining()-chunk)/2
@@ -415,7 +464,9 @@ func (t *HttpTask) worker(s *seg) {
 		return
 	}
 	defer f.Close()
-	buf := make([]byte, chunk)
+	bp := bufPool.Get().(*[]byte)
+	defer bufPool.Put(bp)
+	buf := *bp
 	attempt := 0
 	for !t.stopped.Load() {
 		t.mu.Lock()
@@ -429,13 +480,19 @@ func (t *HttpTask) worker(s *seg) {
 		err := func() error {
 			ctx, cancel := context.WithCancel(t.ctx)
 			defer cancel()
-			rs, re := int64(-1), int64(-1)
-			if t.ranged {
-				rs, re = start, end
-			}
-			resp, err := t.net.Open(ctx, t.url, headers, rs, re)
-			if err != nil {
-				return err
+			resp := t.takeFirst(start)
+			if resp == nil {
+				rs, re := int64(-1), int64(-1)
+				if t.ranged {
+					rs, re = start, end
+				}
+				var err error
+				resp, err = t.net.Open(ctx, t.url, headers, rs, re)
+				if err != nil {
+					return err
+				}
+			} else {
+				context.AfterFunc(ctx, func() { resp.Body.Close() }) // stall watchdog / stop
 			}
 			defer resp.Body.Close()
 			if t.ranged && resp.StatusCode != 206 {
@@ -447,31 +504,35 @@ func (t *HttpTask) worker(s *seg) {
 			sr := watchStall(resp.Body, cancel, t.net.timeout)
 			defer sr.Stop()
 			for {
-				n, rerr := sr.Read(buf)
+				n, rerr := io.ReadAtLeast(sr, buf, minFill)
+				if rerr == io.ErrUnexpectedEOF {
+					rerr = io.EOF // short last piece
+				}
 				if n > 0 {
 					if t.throttle(n) != nil {
 						return ErrStopped
 					}
+					// how much of it is ours (a split may have shortened this segment)
 					t.mu.Lock()
+					pos := s.pos
 					data := buf[:n]
 					if s.end >= 0 {
 						if left := s.end - s.pos + 1; left < int64(len(data)) {
-							if left < 0 {
-								left = 0
-							}
-							data = data[:left]
+							data = data[:max(left, 0)]
 						}
 					}
+					t.mu.Unlock()
 					if len(data) > 0 {
-						if _, werr := f.WriteAt(data, s.pos); werr != nil {
-							t.mu.Unlock()
+						// the disk write happens without the lock, so other connections keep going
+						if _, werr := f.WriteAt(data, pos); werr != nil {
 							return &fatalErr{werr}
 						}
-						s.pos += int64(len(data))
 						it.Lock()
 						it.d.Downloaded += int64(len(data))
 						it.Unlock()
 					}
+					t.mu.Lock()
+					s.pos = pos + int64(len(data))
 					done := s.end >= 0 && s.pos > s.end
 					t.mu.Unlock()
 					attempt = 0

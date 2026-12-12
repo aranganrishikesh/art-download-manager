@@ -2,6 +2,8 @@
  *  - draws the "Download this video" panel over video players (inside a closed shadow root,
  *    so page CSS can't break it and the page can't read it)
  *  - collects links for "Download all links"
+ * It reads its settings straight from extension storage, so loading a page (or an ad frame)
+ * no longer wakes the service worker or pings the ADM app.
  */
 (() => {
   if (window.__admContent) return;
@@ -22,9 +24,9 @@
       :host { all: initial; }
       * { box-sizing: border-box; font: 13px/1.3 "Segoe UI", system-ui, -apple-system, sans-serif; }
       .btn { display:flex; align-items:center; gap:6px; cursor:pointer; user-select:none;
-             background:#1f6feb; color:#fff; border-radius:8px; padding:6px 10px 6px 8px;
+             background:#2b59c3; color:#fff; border-radius:8px; padding:6px 10px 6px 8px;
              box-shadow:0 2px 10px rgba(0,0,0,.35); border:1px solid rgba(255,255,255,.25); white-space:nowrap; }
-      .btn:hover { background:#2f7dff; }
+      .btn:hover { background:#3a6ad6; }
       .btn svg { width:16px; height:16px; flex:none; }
       .x { margin-left:4px; opacity:.75; padding:0 2px; border-radius:4px; }
       .x:hover { opacity:1; background:rgba(255,255,255,.2); }
@@ -158,20 +160,40 @@
     v.addEventListener("play", () => show(v));
   }
 
+  const videos = document.getElementsByTagName("video"); // live list: no re-query needed
   function scan() {
     if (!enabled) return;
-    document.querySelectorAll("video").forEach(hook);
+    for (let i = 0; i < videos.length; i++) hook(videos[i]);
+  }
+  // DOM changes come in bursts on busy pages: look for new players at most every 400 ms, when idle
+  let scanQueued = false;
+  function queueScan() {
+    if (scanQueued) return;
+    scanQueued = true;
+    const run = () => { scanQueued = false; scan(); };
+    setTimeout(() => (window.requestIdleCallback ? requestIdleCallback(run, { timeout: 800 }) : run()), 400);
+  }
+  let observer = null;
+  function watch(on) {
+    if (on && !observer) {
+      scan();
+      observer = new MutationObserver((muts) => {
+        for (const m of muts) if (m.addedNodes.length) { queueScan(); return; }
+      });
+      observer.observe(document.documentElement, { childList: true, subtree: true });
+    } else if (!on && observer) {
+      observer.disconnect(); observer = null; hide(true);
+    }
   }
 
   // Some players put a transparent layer over the <video>; catch hovers on it too.
   let lastMove = 0;
   document.addEventListener("mousemove", (e) => {
-    if (!enabled || holder.style.display === "block") return;
+    if (!enabled || !videos.length || holder.style.display === "block") return;
     const now = Date.now();
     if (now - lastMove < 150) return;
     lastMove = now;
-    const vids = document.querySelectorAll("video");
-    for (const v of vids) {
+    for (const v of videos) {
       const r = v.getBoundingClientRect();
       if (r.width >= 160 && e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom) {
         show(v);
@@ -202,14 +224,21 @@
     }).catch(() => { location.href = href; });
   }, true);
 
-  chrome.runtime.sendMessage({ type: "panelSettings", host: HOST }).then((r) => {
-    magnetsOn = !!(r && r.magnets);
-    enabled = !!(r && r.panel);
-    if (enabled) {
-      scan();
-      new MutationObserver(() => scan()).observe(document.documentElement, { childList: true, subtree: true });
-    }
-  }).catch(() => {});
+  function apply(st) {
+    const s = Object.assign({}, ADM_DEFAULTS, st.settings || {});
+    const c = st.admClient || {};
+    magnetsOn = !!(s.enabled && s.magnets !== false && c.online && c.approved);
+    enabled = !!(s.enabled && s.panel && !(s.panelOffSites || []).includes(HOST));
+    watch(enabled);
+  }
+  const state = {};
+  chrome.storage.local.get(["settings", "admClient"]).then((st) => { Object.assign(state, st); apply(state); }).catch(() => {});
+  chrome.storage.onChanged.addListener((ch, area) => {
+    if (area !== "local" || !(ch.settings || ch.admClient)) return;
+    if (ch.settings) state.settings = ch.settings.newValue;
+    if (ch.admClient) state.admClient = ch.admClient.newValue;
+    apply(state);
+  });
 
   // ---------- "download all links" -------------------------------------------------------------
   chrome.runtime.onMessage.addListener((msg, _sender, reply) => {

@@ -42,18 +42,21 @@ A single small <code>.exe</code> for Windows, written in Go with no third-party 
 
 ## Install
 
-1. Download **ADM.exe** from the [Releases](../../releases) page and run it (Windows 10/11, 64-bit; nothing to install).
-   ADM lives in the notification area. Closing its window keeps it running for your browser; right-click the icon and
-   choose **Exit** to quit.
+1. Download **ADM-Setup-x.y.z.exe** from the [Releases](../../releases) page and run it (Windows 10/11, 64-bit).
+   It installs for your account only, so there is **no administrator prompt**. You get a Start menu entry, an entry
+   in *Settings → Apps* to uninstall it, and (optional, on by default) *Start with Windows*, which keeps ADM ready in
+   the notification area so your browser can always hand it downloads. Prefer no install? `ADM.exe` on the same
+   page is the portable version.
 2. Connect your browser: in ADM click **Browser → Save extension folder**, then in `edge://extensions` or
    `chrome://extensions` turn on *Developer mode*, click **Load unpacked** and pick that folder. ADM asks once whether
    to allow it.
-3. Optional: put [ffmpeg.exe](https://ffmpeg.org/download.html) next to ADM.exe to merge separate audio and video
-   into one `.mp4`.
+3. Optional: put [ffmpeg.exe](https://ffmpeg.org/download.html) next to ADM.exe (the install folder is
+   `%LOCALAPPDATA%\Programs\Art Download Manager`) to merge separate audio and video into one `.mp4`.
 
-> **Windows SmartScreen / antivirus.** Release builds are not code-signed yet, so Windows shows *Windows protected
-> your PC* the first time (**More info → Run anyway**), and Windows Firewall asks whether ADM may use the network
-> when P2P starts. Every release lists its SHA-256 checksum. You can also build it yourself (below).
+> **Windows SmartScreen.** Release builds are not code-signed yet, so Windows shows *Windows protected your PC* when
+> you run the downloaded setup (**More info → Run anyway**). This happens once, for the setup only: the installed
+> ADM starts normally from then on. Windows Firewall asks once whether ADM may use the network the first time you
+> use peer-to-peer. Every release lists its SHA-256 checksum, and you can build it yourself (below).
 
 ## Build from source
 
@@ -70,6 +73,9 @@ GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-H=windowsgui" -o ADM.exe
 go build -o adm ./cmd/adm      # Linux/macOS build for development (no tray icon; opens the window in your browser)
 ```
 
+Build the installer with `make installer` (needs [NSIS](https://nsis.sourceforge.io/): `apt install nsis` on
+Linux, or `makensis` on Windows). It writes `dist/ADM-Setup-<version>.exe`.
+
 The icon, version information and manifest come from `cmd/adm/rsrc_windows_amd64.syso`, generated from
 `cmd/adm/winres/` (see [CONTRIBUTING.md](CONTRIBUTING.md)).
 
@@ -78,6 +84,7 @@ The icon, version information and manifest come from `cmd/adm/rsrc_windows_amd64
 ```sh
 go test -race ./...                              # engine, video streams, BitTorrent swarms, local API security
 go build -o /tmp/adm ./cmd/adm && python tests/e2e/test_e2e.py /tmp/adm   # real Chromium + extension + two ADMs
+python tests/e2e/test_embed_hls.py /tmp/adm      # video hosts that play HLS in an embed iframe (hotlink-protected CDN)
 ```
 
 The end-to-end test needs `pip install playwright && playwright install chromium` and ffmpeg.
@@ -88,6 +95,7 @@ The end-to-end test needs `pip install playwright && playwright install chromium
 cmd/adm/          the desktop app: download engine, HLS/DASH, queue, local API, Windows tray integration
 internal/bt/      BitTorrent: bencode, .torrent/magnet, trackers, DHT, peer protocol, seeding
 ui/               the app window (HTML/CSS/JS, embedded in the exe)
+installer/        the Windows installer (NSIS script)
 extension/        the browser extension (Manifest V3, embedded in the exe too)
 tests/e2e/        end-to-end test with a real browser
 docs/             architecture, P2P, legal notes, screenshots

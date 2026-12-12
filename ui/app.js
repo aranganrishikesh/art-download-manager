@@ -28,6 +28,7 @@ async function api(path, body) {
   if (body !== undefined) { opt.method = "POST"; opt.headers["Content-Type"] = "application/json"; opt.body = JSON.stringify(body); }
   const r = await fetch("/api/" + path, opt);
   const j = await r.json().catch(() => ({}));
+  if (body !== undefined && path !== "probe") kick(); // show the effect of an action at once
   if (!r.ok) throw new Error(j.error || "HTTP " + r.status);
   return j;
 }
@@ -98,35 +99,49 @@ const ICONS = {
   plug: '<path d="M9 7V3M15 7V3M7 7h10v4a5 5 0 0 1-10 0zM12 16v5"/>',
   share: '<circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M8.2 10.9l7.6-3.8M8.2 13.1l7.6 3.8"/>',
   torrent: '<path d="M12 3v12M7 10l5 5 5-5"/><path d="M4 19h16"/>',
+  search: '<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/>',
+  all: '<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 9h8M8 13h8M8 17h5"/>',
+  active: '<path d="M12 4v11M7 10l5 5 5-5"/><path d="M5 20h14"/>',
+  unfinished: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3 2"/>',
+  finished: '<circle cx="12" cy="12" r="8.5"/><path d="M8.5 12.2l2.4 2.4 4.6-4.9"/>',
+  seeding: '<path d="M12 20V9M7 13l5-5 5 5"/><path d="M5 4h14"/>',
 };
 const svg = (name) => `<svg viewBox="0 0 24 24">${ICONS[name]}</svg>`;
 
 // ---------------------------------------------------------------- state
-const S = { items: [], settings: {}, status: {}, cats: [], sel: new Set(), cat: "All", sort: { col: "created", dir: -1 }, lastClick: null };
+const S = { items: [], settings: {}, status: {}, cats: [], sel: new Set(), cat: "All", sort: { col: "created", dir: -1 }, lastClick: null, q: "", tag: "" };
 const byId = (id) => S.items.find((i) => i.id === id);
 const selected = () => S.items.filter((i) => S.sel.has(i.id));
 
 // ---------------------------------------------------------------- main window
 const COLS = [
-  { k: "filename", t: "File name", w: "34%" }, { k: "size", t: "Size", w: "9%", r: 1 }, { k: "status", t: "Status", w: "15%" },
-  { k: "eta", t: "Time left", w: "8%", r: 1 }, { k: "speed", t: "Transfer rate", w: "10%", r: 1 }, { k: "last_try", t: "Last try", w: "13%" },
+  { k: "filename", t: "File name", w: "31%" }, { k: "size", t: "Size", w: "9%", r: 1 }, { k: "status", t: "Status", w: "18%" },
+  { k: "eta", t: "Time left", w: "8%", r: 1 }, { k: "speed", t: "Speed", w: "10%", r: 1 }, { k: "last_try", t: "Last try", w: "13%" },
   { k: "description", t: "Description", w: "11%" },
 ];
 
 function buildToolbar() {
   const tb = $("#toolbar");
-  const B = (icon, label, act, cls) => h("button", { class: "tb " + (cls || ""), "data-act": act, title: label, html: svg(icon) + `<span>${label}</span>` });
+  const B = (icon, label, act, cls, tip) => h("button", { class: "tb " + (cls || ""), "data-act": act, title: tip || label, "aria-label": tip || label, html: svg(icon) + `<span>${label}</span>` });
+  const search = h("input", { type: "text", placeholder: "Search downloads", "aria-label": "Search downloads", spellcheck: "false" });
+  search.addEventListener("input", () => { S.q = search.value.trim().toLowerCase(); render(); });
+  search.addEventListener("keydown", (e) => { if (e.key === "Escape") { search.value = ""; S.q = ""; render(); search.blur(); } });
   tb.append(
-    B("add", "Add URL", "add"), B("share", "Share (P2P)", "share"), B("resume", "Resume", "resume"), B("pause", "Stop", "pause"), B("stopall", "Stop All", "stopall"),
+    B("add", "Add URL", "add", "primary", "Add a download (Ctrl+N)"),
+    B("resume", "Resume", "resume"), B("pause", "Stop", "pause"), B("stopall", "Stop all", "stopall", "icon", "Stop all downloads"),
     h("div", { class: "tb-sep" }),
-    B("del", "Delete", "delete", "danger"), B("done", "Delete Completed", "delcompleted"),
+    B("del", "Delete", "delete", "danger icon", "Remove from list (Del)"), B("done", "Clear finished", "delcompleted", "icon", "Remove finished downloads from the list"),
     h("div", { class: "tb-sep" }),
-    B("options", "Options", "options"), B("sched", "Scheduler", "scheduler"), B("speed", "Speed Limiter", "speed"),
+    B("queue", "Start queue", "startqueue", "icon"), B("qstop", "Stop queue", "stopqueue", "icon"),
+    B("sched", "Scheduler", "scheduler", "icon"), B("speed", "Speed limit", "speed", "icon"),
     h("div", { class: "tb-sep" }),
-    B("queue", "Start Queue", "startqueue"), B("qstop", "Stop Queue", "stopqueue"),
+    B("share", "Share", "share", "", "Share a file with others (peer-to-peer)"),
     h("div", { class: "spacer" }),
-    B("plug", "Browser", "extension"),
+    h("div", { class: "search", html: svg("search") }, search),
+    B("plug", "Browser", "extension", "icon", "Connect your browser"),
+    B("options", "Options", "options", "icon"),
   );
+  S.searchEl = search;
   const tr = $("#thead");
   for (const c of COLS) tr.append(h("th", { class: c.r ? "r" : "", style: `width:${c.w}`, "data-col": c.k }, c.t));
   tr.addEventListener("click", (e) => {
@@ -145,32 +160,39 @@ function visibleItems() {
   else if (c === "Seeding") list = list.filter((i) => i.status === "seeding");
   else if (c === "Torrents") list = list.filter(isTorrent);
   else if (c !== "All") list = list.filter((i) => i.category === c);
+  if (S.q) list = list.filter((i) => (i.filename + " " + i.url + " " + (i.description || "")).toLowerCase().includes(S.q));
   const { col, dir } = S.sort;
   const key = (i) => col === "status" ? i.status + (1 - i.progress) : col === "eta" ? (i.eta < 0 ? 1e12 : i.eta) : i[col] ?? "";
   return [...list].sort((a, b) => { const x = key(a), y = key(b); return (x > y ? 1 : x < y ? -1 : 0) * dir; });
 }
 
+let sidebarKey = "";
 function renderSidebar() {
   const sb = $("#sidebar");
   const count = (f) => S.items.filter(f).length;
   const rows = [
-    ["All", "All downloads", count(() => true), null],
+    ["All", "All downloads", count(() => true), null, false, "all"],
     ...S.cats.map((c) => [c, c, count((i) => i.category === c), `var(--c-${c})`, true]),
-    ["Active", "Downloading", count((i) => isActive(i.status) || i.status === "queued"), null],
-    ["Seeding", "Sharing (P2P)", count((i) => i.status === "seeding"), null],
-    ["Torrents", "Torrents", count(isTorrent), null],
-    ["Unfinished", "Unfinished", count((i) => i.status !== "complete"), null],
-    ["Finished", "Finished", count((i) => i.status === "complete"), null],
+    ["Active", "Downloading", count((i) => isActive(i.status) || i.status === "queued"), null, false, "active"],
+    ["Seeding", "Sharing (P2P)", count((i) => i.status === "seeding"), null, false, "seeding"],
+    ["Torrents", "Torrents", count(isTorrent), null, false, "torrent"],
+    ["Unfinished", "Unfinished", count((i) => i.status !== "complete"), null, false, "unfinished"],
+    ["Finished", "Finished", count((i) => i.status === "complete"), null, false, "finished"],
   ];
+  const key = S.cat + "|" + rows.map((r) => r[0] + r[2]).join(",");
+  if (key === sidebarKey) return; // nothing changed: keep the DOM (and hover state) as it is
+  sidebarKey = key;
   sb.replaceChildren(
     h("div", { class: "side-h" }, "Categories"),
     ...rows.slice(0, S.cats.length + 1).map(row),
     h("div", { class: "side-h" }, "Status"),
     ...rows.slice(S.cats.length + 1).map(row),
   );
-  function row([id, label, n, color, sub]) {
-    return h("div", { class: "cat" + (S.cat === id ? " active" : "") + (sub ? " sub" : ""), onclick: () => { S.cat = id; render(); } },
-      color ? h("span", { class: "dot", style: `background:${color}` }) : null, label, h("span", { class: "n" }, n || ""));
+  function row([id, label, n, color, sub, icon]) {
+    return h("div", { class: "cat" + (S.cat === id ? " active" : "") + (sub ? " sub" : ""), title: label, tabindex: 0, role: "button",
+      onclick: () => { S.cat = id; render(); }, onkeydown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); S.cat = id; render(); } } },
+      icon ? h("span", { html: svg(icon), style: "display:contents" }) : h("span", { class: "dot", style: `background:${color}` }),
+      h("span", { class: "lbl" }, label), h("span", { class: "n" }, n || ""));
   }
 }
 
@@ -184,7 +206,7 @@ function renderTable() {
     let tr = rowEls.get(it.id);
     if (!tr) {
       tr = h("tr", { "data-id": it.id });
-      for (const c of COLS) tr.append(h("td", { class: c.r ? "r" : "" }));
+      for (const c of COLS) tr.append(h("td", { class: (c.r ? "r num" : "") }));
       rowEls.set(it.id, tr);
     }
     if (tb.children[idx] !== tr) tb.insertBefore(tr, tb.children[idx] || null);
@@ -194,15 +216,11 @@ function renderTable() {
     const nameKey = it.filename + "|" + it.category;
     if (td[0].dataset.k !== nameKey) {
       td[0].dataset.k = nameKey;
-      td[0].replaceChildren(h("div", { class: "fname" }, h("span", { class: "badge", style: `background:var(--c-${it.category || "General"})` }, e.slice(0, 4)), h("span", { class: "t" }, it.filename)));
+      td[0].replaceChildren(h("div", { class: "fname" }, h("span", { class: "badge", style: `--c:var(--c-${it.category || "General"})` }, e.slice(0, 4)), h("span", { class: "t" }, it.filename)));
       td[0].title = it.filename;
     }
     td[1].textContent = fmtSize(it.size);
-    const st = statusText(it);
-    if (isActive(it.status) && it.size > 0) {
-      td[2].replaceChildren(h("div", { class: "stat" }, h("span", {}, st), h("div", { class: "mini" }, h("i", { style: `width:${(it.progress * 100).toFixed(1)}%` }))));
-    } else td[2].textContent = st;
-    td[2].className = "st-" + it.status;
+    renderStatusCell(td[2], it);
     td[3].textContent = it.status === "downloading" ? fmtEta(it.eta) : "";
     td[4].textContent = isTorrent(it) && isRunning(it.status)
       ? `↓ ${fmtSpeed(it.speed) || "0 B/s"}  ↑ ${fmtSpeed(it.up_speed) || "0 B/s"}` : isActive(it.status) ? fmtSpeed(it.speed) : "";
@@ -210,7 +228,55 @@ function renderTable() {
     const desc = it.status === "error" ? it.error : isRunning(it.status) && it.info ? it.info : it.description || it.info || "";
     td[6].textContent = desc; td[6].title = desc;
   });
-  $("#empty").hidden = items.length > 0;
+  const empty = $("#empty");
+  empty.hidden = items.length > 0;
+  if (!empty.hidden) {
+    const mode = S.q ? "search" : S.items.length ? "filter" : "none";
+    if (empty.dataset.mode !== mode) {
+      empty.dataset.mode = mode;
+      if (mode === "none") empty.replaceChildren(h("div", { class: "empty-icon" }), h("h3", {}, "No downloads yet"),
+        h("p", {}, "Click a download link in your browser, use Download this video on a player, or paste a link."),
+        h("button", { class: "btn primary", onclick: () => addUrlDialog() }, "Add URL"));
+      else if (mode === "search") empty.replaceChildren(h("h3", {}, "Nothing matches your search"), h("p", {}, "Search looks at file names, addresses and descriptions."),
+        h("button", { class: "btn", onclick: () => { S.searchEl.value = ""; S.q = ""; render(); } }, "Clear search"));
+      else empty.replaceChildren(h("h3", {}, "Nothing here"), h("p", {}, "No downloads in this view."), h("button", { class: "btn", onclick: () => { S.cat = "All"; render(); } }, "Show all downloads"));
+    }
+  }
+}
+
+// Status cell: a dot and text, plus (while running or paused part-way) the lane bar.
+function renderStatusCell(td, it) {
+  const withLane = it.size > 0 && (isActive(it.status) || (it.status === "paused" && it.downloaded > 0));
+  let box = td.firstChild;
+  if (!box || box.dataset.lane !== String(withLane)) {
+    box = h("div", { class: "stat", "data-lane": String(withLane) }, h("div", { class: "line" }, h("i"), h("span")));
+    if (withLane) box.append(h("div", { class: "lane" }));
+    td.replaceChildren(box);
+  }
+  td.className = "st-" + it.status;
+  box.querySelector(".line span").textContent = statusText(it);
+  if (withLane) drawLane(box.lastChild, it);
+}
+
+// The lane is the whole file: mint = received, grey = still to fetch, dark tick = a connection receiving.
+function drawLane(el, it) {
+  const segs = it.kind === "http" && it.conns && it.conns.length && it.size > 0 ? it.conns.filter((c) => c.end >= 0 && c.pos <= c.end) : null;
+  if (!segs) {
+    el.className = "lane flat";
+    let b = el.firstChild;
+    if (!b || b.tagName !== "B") { b = h("b"); el.replaceChildren(b); }
+    b.style.width = (it.progress * 100).toFixed(2) + "%";
+    return;
+  }
+  el.className = "lane";
+  while (el.children.length > segs.length) el.lastChild.remove();
+  while (el.children.length < segs.length) el.append(h("u"));
+  segs.forEach((c, i) => {
+    const u = el.children[i];
+    u.style.left = (c.pos / it.size * 100).toFixed(3) + "%";
+    u.style.width = Math.max(0.15, (c.end + 1 - c.pos) / it.size * 100).toFixed(3) + "%";
+    u.className = c.active ? "on" : "";
+  });
 }
 
 function renderDetails() {
@@ -224,9 +290,8 @@ function renderDetails() {
     box.replaceChildren(
       h("div", {},
         h("h4", { id: "dName" }), h("div", { class: "url", id: "dUrl" }),
-        h("div", { class: "bar" }, h("i", { id: "dBar" })),
-        h("canvas", { class: "segmap", id: "dMap", width: 800, height: 12 }),
-        h("div", { class: "kv", style: "margin-top:8px" },
+        h("div", { class: "mapwrap" }, h("canvas", { class: "segmap", id: "dMap", width: 800, height: 14, "aria-label": "Download progress by connection" })),
+        h("div", { class: "kv" },
           h("b", {}, "Status"), h("span", { id: "dStatus" }), h("b", {}, "Downloaded"), h("span", { id: "dGot" }),
           h("b", {}, "Transfer rate"), h("span", { id: "dRate" }), h("b", {}, "Resume"), h("span", { id: "dRes" }),
           h("b", { id: "dPeersL" }, ""), h("span", { id: "dPeers" }),
@@ -240,10 +305,9 @@ function renderDetails() {
     );
     $("#dLimit").value = it.speed_limit_kbps || 0;
   }
-  $("#dLimit").closest(".field").hidden = isTorrent(it); // P2P limits are global (Options → P2P)
+  $("#dLimit").closest(".field").hidden = isTorrent(it) || it.status === "complete"; // P2P limits are global (Options → P2P)
   $("#dName").textContent = it.filename;
   $("#dUrl").textContent = it.url; $("#dUrl").title = it.url;
-  $("#dBar").style.width = (it.progress * 100).toFixed(1) + "%";
   const st = $("#dStatus");
   st.className = it.status === "error" ? "err-text" : "";
   st.textContent = it.status === "error" ? it.error : statusText(it) + (isActive(it.status) && it.info ? ` · ${it.info}` : "") + (it.status === "complete" && it.info ? ` · ${it.info}` : "");
@@ -277,40 +341,51 @@ function renderDetails() {
   drawMap(it);
 }
 
+let mapColors = null; // read from CSS once per theme, not on every redraw
 function drawMap(it) {
   const c = $("#dMap"); if (!c) return;
-  const w = (c.width = c.clientWidth * devicePixelRatio || 800), hgt = (c.height = 12 * devicePixelRatio);
+  const w = Math.round(c.clientWidth * devicePixelRatio) || 800, hgt = Math.round(14 * devicePixelRatio);
+  if (c.width !== w) c.width = w;
+  if (c.height !== hgt) c.height = hgt;
+  if (!mapColors) {
+    const css = getComputedStyle(document.documentElement);
+    mapColors = { todo: css.getPropertyValue("--todo"), got: css.getPropertyValue("--got"), cur: css.getPropertyValue("--cursor") };
+  }
   const g = c.getContext("2d");
-  const css = getComputedStyle(document.documentElement);
-  g.fillStyle = css.getPropertyValue("--todo"); g.fillRect(0, 0, w, hgt);
-  g.fillStyle = css.getPropertyValue("--ok");
+  g.fillStyle = mapColors.todo; g.fillRect(0, 0, w, hgt);
+  g.fillStyle = mapColors.got;
   if (it.kind === "http" && it.size > 0 && it.conns && it.conns.length && it.status !== "complete") {
     g.fillRect(0, 0, w, hgt);
     for (const s of it.conns) {
       if (s.end < 0 || s.pos > s.end) continue;
-      g.fillStyle = css.getPropertyValue("--todo");
+      g.fillStyle = mapColors.todo;
       const x0 = (s.pos / it.size) * w, x1 = ((s.end + 1) / it.size) * w;
       g.fillRect(x0, 0, Math.max(1, x1 - x0), hgt);
-      if (s.active) { g.fillStyle = css.getPropertyValue("--accent"); g.fillRect(x0, 0, 2 * devicePixelRatio, hgt); }
+      if (s.active) { g.fillStyle = mapColors.cur; g.fillRect(x0, 0, 2 * devicePixelRatio, hgt); }
     }
   } else g.fillRect(0, 0, it.progress * w, hgt);
 }
 
+let statusKey = "";
 function renderStatus() {
   const st = S.status;
   const lim = S.settings.speed_limit_kbps;
-  $("#statusbar").replaceChildren(...[
-    h("span", { class: "pill" }, h("i", {}), `Browser connection on 127.0.0.1:${st.port}`),
-    h("span", {}, `${st.active || 0} active, ${st.queued || 0} queued`),
-    h("span", {}, "Total " + (fmtSpeed(st.speed) || "0 B/s")),
-    h("span", {}, "Limit " + (lim ? lim + " KB/s" : "off")),
-    h("span", {}, "Queue " + (st.queue_running ? "running" : "stopped")),
-    st.p2p && st.p2p.running ? h("span", {}, `P2P port ${st.p2p.port} · DHT ${st.p2p.dht_nodes} nodes · ↑ ${fmtSpeed(st.up_speed) || "0 B/s"}${st.seeding ? " · sharing " + st.seeding : ""}`) : null,
-    h("span", { class: "grow" }),
-    h("span", {}, st.ffmpeg ? "ffmpeg ✓" : "ffmpeg not found"),
-    h("span", {}, "Art Download Manager " + (st.version || "")),
-    h("a", { href: FEEDBACK_URL, target: "_blank", rel: "noopener", title: "Report a bug or suggest a feature on GitHub" }, "Feedback"),
-  ].filter(Boolean));
+  const connected = (S.settings.approved_origins || []).length > 0;
+  const key = JSON.stringify([st.port, st.active, st.queued, fmtSpeed(st.speed), lim, st.queue_running, st.p2p, fmtSpeed(st.up_speed), st.seeding, !!st.ffmpeg, st.version, connected]);
+  if (key !== statusKey) {
+    statusKey = key;
+    $("#statusbar").replaceChildren(...[
+      h("span", { class: "pill" + (connected ? "" : " off"), title: `ADM listens for your browser on 127.0.0.1:${st.port}` }, h("i", {}), connected ? "Browser connected" : "Browser not connected"),
+      h("span", {}, h("b", {}, String(st.active || 0)), " active, ", h("b", {}, String(st.queued || 0)), " queued"),
+      h("span", {}, "↓ ", h("b", {}, fmtSpeed(st.speed) || "0 B/s"), lim ? `  (limit ${lim} KB/s)` : ""),
+      h("span", {}, st.queue_running ? "Queue running" : "Queue stopped"),
+      st.p2p && st.p2p.running ? h("span", { title: `P2P port ${st.p2p.port}, ${st.p2p.dht_nodes} DHT nodes` }, "↑ ", h("b", {}, fmtSpeed(st.up_speed) || "0 B/s"), st.seeding ? `  sharing ${st.seeding}` : "") : null,
+      h("span", { class: "grow" }),
+      h("span", { title: st.ffmpeg ? "Videos with separate audio and video are joined into one file" : "Put ffmpeg.exe next to ADM.exe to join audio and video" }, st.ffmpeg ? "ffmpeg ready" : "ffmpeg not found"),
+      h("span", {}, "ADM " + (st.version || "")),
+      h("a", { href: FEEDBACK_URL, target: "_blank", rel: "noopener", title: "Report a bug or suggest a feature on GitHub" }, "Feedback"),
+    ].filter(Boolean));
+  }
   const one = selected();
   for (const b of document.querySelectorAll(".tb[data-act]")) {
     const a = b.dataset.act;
@@ -321,22 +396,50 @@ function renderStatus() {
   $("#banner").hidden = (S.settings.approved_origins || []).length > 0 || localStorage.getItem("admHideBanner") === "1";
 }
 
+// "system" follows Windows' light/dark setting.
+const darkQuery = matchMedia("(prefers-color-scheme: dark)");
+function applyTheme(theme) {
+  const t = theme === "dark" || theme === "light" ? theme : darkQuery.matches ? "dark" : "light";
+  if (document.documentElement.dataset.theme !== t) { document.documentElement.dataset.theme = t; mapColors = null; }
+}
+darkQuery.addEventListener("change", () => { applyTheme(S.settings.theme); render(); });
+
 function render() {
-  document.documentElement.dataset.theme = S.settings.theme || "light";
+  applyTheme(S.settings.theme);
+  for (const th of document.querySelectorAll("#thead th")) {
+    th.classList.toggle("sorted", th.dataset.col === S.sort.col);
+    th.classList.toggle("up", th.dataset.col === S.sort.col && S.sort.dir > 0);
+  }
   renderSidebar(); renderTable(); renderDetails(); renderStatus();
 }
 
+// Polling: the server answers {same:true} when nothing changed, so an idle window costs almost nothing.
+// Fast while something runs, slower when idle or hidden; kick() refreshes right after an action.
+let pollTimer = 0, polling = false, pollAgain = false;
+function kick() { if (polling) { pollAgain = true; return; } clearTimeout(pollTimer); pollTimer = setTimeout(poll, 60); }
 async function poll() {
+  clearTimeout(pollTimer);
+  polling = true;
   try {
-    const st = await api("state");
-    S.items = st.items || []; S.settings = st.settings || {}; S.status = st.status || {}; S.cats = st.categories || [];
-    for (const id of [...S.sel]) if (!byId(id)) S.sel.delete(id);
-    render();
+    const st = await api("state?tag=" + encodeURIComponent(S.tag));
+    if (!st.same) {
+      S.tag = st.tag || "";
+      S.items = st.items || []; S.settings = st.settings || {}; S.status = st.status || {}; S.cats = st.categories || [];
+      for (const id of [...S.sel]) if (!byId(id)) S.sel.delete(id);
+      render();
+    }
+    S.lost = false;
   } catch (e) {
+    S.lost = true; statusKey = "";
     $("#statusbar").textContent = "Lost connection to ADM: " + e.message + ". Is ADM still running?";
   }
-  setTimeout(poll, document.hidden ? 2500 : 700);
+  polling = false;
+  const busy = S.items.some((i) => isRunning(i.status) || i.status === "queued");
+  const wait = pollAgain ? 60 : document.hidden ? 3000 : busy ? 600 : 1500;
+  pollAgain = false;
+  pollTimer = setTimeout(poll, wait);
 }
+document.addEventListener("visibilitychange", () => { if (!document.hidden) kick(); });
 
 // ---------------------------------------------------------------- actions
 async function act(action, ids, value) {
@@ -417,6 +520,7 @@ function wireList() {
     if (e.key === "Delete") confirmDelete([...S.sel], e.shiftKey);
     else if (e.key === "a" && e.ctrlKey) { e.preventDefault(); visibleItems().forEach((i) => S.sel.add(i.id)); render(); }
     else if (e.key === "n" && e.ctrlKey) { e.preventDefault(); addUrlDialog(); }
+    else if (e.key === "f" && e.ctrlKey) { e.preventDefault(); S.searchEl && S.searchEl.focus(); }
     else if (e.key === "Enter") { const s = selected(); if (s.length === 1 && s[0].status === "complete") act("open", [s[0].id]); }
   });
 }
@@ -540,7 +644,7 @@ async function newDownloadDialog(id, standalone) {
   const name = h("input", { type: "text", value: it.filename, readonly: isTor, title: isTor ? "Torrents keep the names chosen by whoever shared them" : "" });
   const desc = h("input", { type: "text", value: it.description || "" });
   const quality = h("select", {}, h("option", {}, "Checking available qualities…"));
-  const status = h("div", { class: "note" }, "Checking the link…");
+  const status = h("div", { class: "note probe" }, "Checking the link…");
   let userEditedName = false, variants = [];
   name.addEventListener("input", () => (userEditedName = true));
   cat.onchange = () => { folder.value = info.folders[cat.value] || folder.value; };
@@ -569,7 +673,7 @@ async function newDownloadDialog(id, standalone) {
 
   try {
     const r = await api("probe", { id });
-    if (r.error) { status.className = "note err"; status.textContent = "Could not check the link: " + r.error + " (you can still try)."; return; }
+    if (r.error) { status.className = "note probe err"; status.textContent = "Could not check the link: " + r.error + " (you can still try)."; return; }
     if (r.torrent) {
       const t = r.torrent;
       name.value = r.filename || name.value;
@@ -580,7 +684,7 @@ async function newDownloadDialog(id, standalone) {
         fileList.hidden = false;
         fileList.replaceChildren(...t.files.map((f) => h("div", { class: "nm" }, f)), t.num_files > t.files.length ? h("div", { class: "note" }, `…and ${t.num_files - t.files.length} more`) : null);
       }
-      if (!r.p2p_enabled) { status.className = "note err"; status.textContent = "Peer-to-peer is turned off in Options → P2P."; startBtnHolder.btn.disabled = true; }
+      if (!r.p2p_enabled) { status.className = "note probe err"; status.textContent = "Peer-to-peer is turned off in Options → P2P."; startBtnHolder.btn.disabled = true; }
     } else if (r.http) {
       const p = r.http;
       if (!userEditedName && p.filename && p.filename !== "download") {
@@ -591,7 +695,7 @@ async function newDownloadDialog(id, standalone) {
     } else if (r.stream) {
       const s = r.stream;
       if (s.drm) {
-        status.className = "note err";
+        status.className = "note probe err";
         status.textContent = `This video is DRM-protected (${s.drm}) and cannot be downloaded.`;
         startBtnHolder.btn.disabled = true;
         quality.replaceChildren(h("option", {}, "Protected"));
@@ -607,7 +711,7 @@ async function newDownloadDialog(id, standalone) {
       quality.selectedIndex = idx;
       status.textContent = `${s.kind.toUpperCase()} stream${s.duration ? "  ·  " + fmtEta(s.duration) : ""}${s.live ? "  ·  LIVE: records until you press Stop" : ""}${info.ffmpeg ? "" : "  ·  ffmpeg not found, so audio and video may be saved separately"}`;
     }
-  } catch (e) { status.className = "note err"; status.textContent = e.message; }
+  } catch (e) { status.className = "note probe err"; status.textContent = e.message; }
 }
 
 function guessCategory(e, cat, folder, info) {
@@ -749,7 +853,7 @@ function optionsDialog(tab = "General") {
   const txt = (k, label, ph) => { const i = h("input", { type: "text", value: s[k] || "", placeholder: ph || "", oninput: () => (s[k] = i.value) }); return field(label, i); };
   const panes = {
     General: () => [chk("show_start_dialog", "Ask for the file name and folder before each download"), chk("show_complete_dialog", "Show a notification when a download finishes"),
-      field("Theme", (() => { const sel = h("select", { onchange: () => (s.theme = sel.value) }, h("option", { value: "light", selected: s.theme !== "dark" }, "Light"), h("option", { value: "dark", selected: s.theme === "dark" }, "Dark")); return sel; })()),
+      field("Theme", (() => { const sel = h("select", { onchange: () => { s.theme = sel.value; applyTheme(sel.value); render(); } }, ...[["system", "Match Windows"], ["light", "Light"], ["dark", "Dark"]].map(([v, t]) => h("option", { value: v, selected: (s.theme || "system") === v }, t))); return sel; })()),
       h("p", { class: "note" }, "Closing this window keeps ADM running in the notification area (bottom-right of the taskbar), so your browser can keep handing it downloads. Use Exit there to quit.")],
     Connection: () => [h("div", { class: "grid2" }, num("connections", "Connections per download", 1, 32), num("max_concurrent", "Downloads at the same time", 1, 20),
       num("speed_limit_kbps", "Total speed limit (KB/s, 0 = off)", 0), num("retries", "Retries per connection", 0, 100), num("timeout", "Timeout (seconds)", 5, 600)),
@@ -794,8 +898,9 @@ function optionsDialog(tab = "General") {
     for (const b of bar.children) b.classList.toggle("on", b.dataset.t === t);
     pane.replaceChildren(...panes[t]());
   }
-  modal({ title: "Options", wide: true, body: h("div", {}, bar, pane),
-    buttons: [["Cancel"], ["Save", async () => { try { await api("settings", s); toast("Settings saved"); } catch (e) { toast(e.message, true); return true; } }, "primary"]] });
+  const restoreTheme = () => { applyTheme(S.settings.theme); render(); };
+  modal({ title: "Options", wide: true, body: h("div", {}, bar, pane), onClose: restoreTheme,
+    buttons: [["Cancel"], ["Save", async () => { try { const r = await api("settings", s); if (r.settings) S.settings = r.settings; toast("Settings saved"); } catch (e) { toast(e.message, true); return true; } }, "primary"]] });
   show(tab);
 }
 
@@ -821,7 +926,7 @@ async function start() {
   const [route, arg] = location.hash.replace(/^#/, "").split("/");
   try {
     const st = await api("state");
-    document.documentElement.dataset.theme = st.settings.theme || "light";
+    applyTheme(st.settings.theme);
   } catch (e) { /* shown below */ }
   if (route === "new" || route === "batch") {
     standaloneMode = true;

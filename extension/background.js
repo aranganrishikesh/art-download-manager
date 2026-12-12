@@ -8,6 +8,8 @@
 importScripts("common.js");
 
 let settings = Object.assign({}, ADM_DEFAULTS);
+// Connection state. It is kept in storage too: the browser stops this service worker
+// when idle, and without it every wake-up would start with three round trips to ADM.
 const client = { online: false, approved: false, checked: 0, version: "" };
 const reqHeaders = new Map();     // requestId -> {headers}
 const bypass = new Set();         // URLs we gave back to the browser
@@ -21,7 +23,23 @@ const KEEP_HEADERS = ["referer", "origin", "authorization", "cookie", "user-agen
 // settings
 // ---------------------------------------------------------------------------
 async function loadSettings() { settings = await admGetSettings(); }
-loadSettings();
+async function loadClient() {
+  try {
+    const c = (await chrome.storage.session.get("client")).client;
+    if (c && !client.checked) Object.assign(client, c);
+  } catch (e) { /* */ }
+}
+const ready = Promise.all([loadSettings(), loadClient()]);
+
+let savedClient = "";
+function saveClient() {
+  const k = JSON.stringify([client.online, client.approved, client.version]);
+  chrome.storage.session.set({ client: { ...client } }).catch(() => {});
+  if (k !== savedClient) { // content scripts read this to decide about magnet links
+    savedClient = k;
+    chrome.storage.local.set({ admClient: { online: client.online, approved: client.approved } }).catch(() => {});
+  }
+}
 chrome.storage.onChanged.addListener((ch, area) => {
   if (area === "local" && ch.settings) settings = Object.assign({}, ADM_DEFAULTS, ch.settings.newValue || {});
 });
@@ -54,12 +72,14 @@ async function api(path, body, timeoutMs = 4000) {
 
 // interactive=true may show the "allow this extension?" prompt in the app.
 async function checkClient(force = false, interactive = false) {
-  if (!force && !interactive && Date.now() - client.checked < 5000) return client;
+  await ready;
+  const ttl = client.online && client.approved ? 20000 : 3000;
+  if (!force && !interactive && Date.now() - client.checked < ttl) return client;
   try {
-    const ping = await api("/ping", undefined, 1500);
+    const [ping, cfg] = await Promise.all([api("/ping", undefined, 1500), api("/config", undefined, 1500)]);
     client.online = ping.app === "ADM";
     client.version = ping.version || "";
-    const cfg = await api("/config", undefined, 1500);
+    if (typeof cfg.approved === "boolean" && !interactive) client.approved = cfg.approved;
     if (Array.isArray(cfg.capture_exts) && cfg.capture_exts.length) {
       if (JSON.stringify(cfg.capture_exts) !== JSON.stringify(settings.captureExts) || cfg.capture_min_kb !== settings.minKB) {
         settings = await admSaveSettings({ captureExts: cfg.capture_exts, minKB: cfg.capture_min_kb || 0 });
@@ -74,8 +94,12 @@ async function checkClient(force = false, interactive = false) {
     client.online = false;
   }
   client.checked = Date.now();
+  saveClient();
   return client;
 }
+
+// fresh: ADM answered recently and had approved us, so we can skip the check.
+const fresh = () => client.online && client.approved && Date.now() - client.checked < 60000;
 
 async function enrich(p, tab) {
   p.userAgent = navigator.userAgent;
@@ -93,22 +117,35 @@ async function enrich(p, tab) {
 }
 
 async function sendToApp(payload, tab, path = "/add") {
+  await ready;
   if (!settings.enabled) throw new Error("ADM integration is switched off");
-  let st = await checkClient(true);
-  if (!st.online) throw new Error("ADM is not running. Start ADM and try again.");
-  if (!st.approved) {
-    st = await checkClient(true, true);
-    if (!st.approved) throw new Error("Allow this extension in the ADM window first.");
+  // Usually we know ADM is there: send straight away (one request instead of four).
+  const prep = path === "/add" ? enrich(payload, tab) : Promise.resolve(Object.assign(payload, { userAgent: navigator.userAgent },
+    tab ? { pageUrl: tab.url, referrer: tab.url } : {}));
+  if (!fresh()) {
+    let st = await checkClient(true);
+    if (!st.online) throw new Error("ADM is not running. Start ADM and try again.");
+    if (!st.approved) {
+      st = await checkClient(true, true);
+      if (!st.approved) throw new Error("Allow this extension in the ADM window first.");
+    }
   }
-  if (path === "/add") await enrich(payload, tab);
-  else {
-    payload.userAgent = navigator.userAgent;
-    if (tab) { payload.pageUrl = tab.url; payload.referrer = tab.url; }
-  }
+  await prep;
   try {
-    return await api(path, payload, 8000);
+    const r = await api(path, payload, 8000);
+    client.checked = Date.now();
+    return r;
   } catch (e) {
-    if (e.status === 401) { client.approved = false; }
+    if (e.status === 401) { // approval was removed in ADM: ask again, then retry once
+      client.approved = false;
+      const st = await checkClient(true, true);
+      if (st.approved) return api(path, payload, 8000);
+      throw new Error("Allow this extension in the ADM window first.");
+    }
+    if (!e.status) { // no answer at all
+      client.online = false; client.checked = 0; saveClient();
+      throw new Error("ADM is not running. Start ADM and try again.");
+    }
     throw e;
   }
 }
@@ -150,19 +187,24 @@ function shouldCapture(item) {
 }
 
 chrome.downloads.onCreated.addListener(async (item) => {
+  await ready;
   if (!settings.enabled || !settings.intercept) return;
   if (item.byExtensionId === chrome.runtime.id) return;
   const url = item.finalUrl || item.url;
   if (bypass.has(url)) { bypass.delete(url); return; }
   if (item.state !== "in_progress" || !shouldCapture(item)) return;
-  const st = await checkClient();
-  if (!st.online || !st.approved) return;                  // app not there: the browser keeps the download
+  // Take it over at once when we know ADM is there, so the browser's own download
+  // (and its "Save as" box) barely shows. Otherwise check first.
+  if (!fresh()) {
+    const st = await checkClient();
+    if (!st.online || !st.approved) return;                // app not there: the browser keeps the download
+  }
+  const tabP = chrome.tabs.query({ active: true, lastFocusedWindow: true }).then((t) => t[0] || null, () => null);
   try {
     await chrome.downloads.cancel(item.id);
-    await chrome.downloads.erase({ id: item.id });
+    chrome.downloads.erase({ id: item.id }).catch(() => {});
   } catch (e) { return; }
-  let tab = null;
-  try { [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true }); } catch (e) { /* */ }
+  const tab = await tabP;
   try {
     const name = (item.filename || "").split(/[\\/]/).pop();
     await sendToApp({ url, filename: name, referrer: item.referrer || "", intercepted: true }, tab);
@@ -188,7 +230,7 @@ chrome.runtime.onInstalled.addListener(async () => {
   await loadSettings();
   checkClient(true, true);
 });
-chrome.runtime.onStartup.addListener(buildMenus);
+chrome.runtime.onStartup.addListener(() => { buildMenus(); checkClient(true); });
 
 chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   try {
@@ -223,13 +265,22 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
 // ---------------------------------------------------------------------------
 function kindOf(url, ct) {
   ct = (ct || "").toLowerCase();
-  let path = "";
-  try { path = new URL(url).pathname.toLowerCase(); } catch (e) { return null; }
-  if (ct.includes("mpegurl") || path.endsWith(".m3u8") || path.endsWith(".m3u")) return "hls";
-  if (ct.includes("dash+xml") || path.endsWith(".mpd")) return "dash";
+  let path = "", query = "";
+  try { const u = new URL(url); path = u.pathname.toLowerCase(); query = u.search.toLowerCase(); } catch (e) { return null; }
+  if (ct.includes("mpegurl") || /\.m3u8?($|[/;,])/.test(path) || /\.m3u8($|[&#])/.test(query)) return "hls";
+  if (ct.includes("dash+xml") || /\.mpd($|[/;,])/.test(path) || /\.mpd($|[&#])/.test(query)) return "dash";
   if (SEGMENT_EXT.test(path) || ct === "video/mp2t" || ct === "video/iso.segment") return null;
   if (ct.startsWith("video/") || ct.startsWith("audio/") || MEDIA_EXT.test(path)) return "http";
   return null;
+}
+
+// A response that may be a playlist under another name (e.g. master.txt sent as text/plain).
+// These are only kept if the playlist text itself starts with #EXTM3U.
+const MAYBE_PLAYLIST = /\/(master|index|playlist|manifest|chunklist|video)[^/]*\.(txt|json|php)?$|\.txt$/i;
+function maybePlaylist(url, ct, type, size) {
+  if (type !== "xmlhttprequest" || (size > 512 * 1024)) return false;
+  if (!["", "text/plain", "application/octet-stream", "binary/octet-stream", "text/html"].includes(ct.toLowerCase())) return false;
+  try { return MAYBE_PLAYLIST.test(new URL(url).pathname); } catch (e) { return false; }
 }
 
 function isFragment(url) {
@@ -256,50 +307,98 @@ chrome.webRequest.onHeadersReceived.addListener((d) => {
   if (d.tabId < 0 || d.statusCode >= 400 || !settings.enabled) return;
   const get = (n) => (d.responseHeaders.find(h => h.name.toLowerCase() === n) || {}).value || "";
   const ct = get("content-type").split(";")[0].trim();
-  const kind = kindOf(d.url, ct);
-  if (!kind) return;
   let size = parseInt(get("content-length") || "0", 10);
   const cr = get("content-range");
   if (cr && cr.includes("/")) size = parseInt(cr.split("/")[1], 10) || size;
+  let kind = kindOf(d.url, ct), guessed = false;
+  if (!kind && maybePlaylist(d.url, ct, d.type, size)) { kind = "hls"; guessed = true; }
+  if (!kind) return;
   if (kind === "http" && (isFragment(d.url) || (size > 0 && size < 300 * 1024))) return;
-  addMedia(d.tabId, { url: d.url, kind, size, ct, frameUrl: d.initiator || "", headers, ts: Date.now() });
+  addMedia(d.tabId, { url: d.url, kind, size, ct, frameUrl: d.initiator || "", headers, ts: Date.now(), guessed });
 }, { urls: ["<all_urls>"], types: ["media", "xmlhttprequest", "other", "object"] }, ["responseHeaders"]);
 
+// Media seen per tab: kept in memory (fast) and copied to session storage (survives
+// the service worker being stopped). Players request the same playlist over and
+// over; those repeats are now dropped without touching storage.
+const mediaMem = new Map();        // tabId -> list
+const mediaSeen = new Map();       // tabId -> Set of urls (including ones in flight)
 const mediaLocks = new Map();
+async function tabMedia(tabId) {
+  let list = mediaMem.get(tabId);
+  if (!list) {
+    const key = "media_" + tabId;
+    list = (await chrome.storage.session.get(key))[key] || [];
+    if (!mediaMem.has(tabId)) mediaMem.set(tabId, list); else list = mediaMem.get(tabId);
+  }
+  return list;
+}
+function forgetTab(tabId) {
+  mediaMem.set(tabId, []); mediaSeen.delete(tabId); // empty, not unloaded: don't read back the old list
+  if (mediaMem.size > 200) mediaMem.delete(mediaMem.keys().next().value);
+  chrome.storage.session.remove("media_" + tabId).catch(() => {});
+}
 async function addMedia(tabId, m) {
+  let seen = mediaSeen.get(tabId);
+  if (!seen) mediaSeen.set(tabId, (seen = new Set()));
+  if (seen.has(m.url)) return;
+  seen.add(m.url);
+  if (seen.size > 300) seen.delete(seen.values().next().value);
   // serialise per tab so concurrent requests don't overwrite each other
   const prev = mediaLocks.get(tabId) || Promise.resolve();
   const next = prev.then(async () => {
     const key = "media_" + tabId;
-    const cur = (await chrome.storage.session.get(key))[key] || [];
+    const cur = await tabMedia(tabId);
     if (cur.some(x => x.url === m.url)) return;
     if (m.kind === "hls") {
+      // Peek at the playlist to spot master playlists and DRM. This request comes from the
+      // extension, without the page's Referer, so many video hosts refuse it (403 or an
+      // error page). That says nothing about the stream: keep it, and ADM checks it later
+      // with the page's own headers. Only a name-based guess needs the peek to succeed.
+      let txt = "", ok = false;
       try {
         const r = await fetch(m.url, { credentials: "include", cache: "no-store" });
-        const txt = await r.text();
-        if (!txt.trimStart().startsWith("#EXTM3U")) return;        // not really a playlist
+        ok = r.ok;
+        if (ok) txt = (await r.text()).slice(0, 256 * 1024);
+      } catch (e) { /* network or CORS refusal: keep it */ }
+      const isPl = txt.trimStart().startsWith("#EXTM3U");
+      if (isPl) {
         m.master = txt.includes("#EXT-X-STREAM-INF");
         const key2 = /#EXT-X-(SESSION-)?KEY:[^\n]*METHOD=SAMPLE-AES/i.test(txt) || /KEYFORMAT="?(com\.widevine|com\.microsoft\.playready|com\.apple\.streamingkeydelivery)/i.test(txt);
         if (key2) m.drm = "DRM";
-      } catch (e) { /* keep it, the app will try */ }
+      } else if (ok && txt && !/mpegurl/i.test(m.ct)) {
+        return;                                                  // readable, and not a playlist
+      } else if (m.guessed) {
+        // refused to us: ADM can check it with the page's own headers
+        const st = await checkClient();
+        if (!st.online || !st.approved) return;
+        try {
+          const p = await probe(m);
+          if (!p || !(p.variants || []).length) return;
+          m.master = !!p.master;
+          if (p.drm) m.drm = p.drm;
+        } catch (e) { return; }
+      } else {
+        m.unverified = true;
+        m.master = /master|playlist\.m3u8/i.test(m.url);
+      }
     }
     cur.push(m);
     while (cur.length > 40) cur.shift();
-    await chrome.storage.session.set({ [key]: cur });
     updateBadge(tabId, cur);
+    await chrome.storage.session.set({ [key]: cur });
   }).catch(() => {});
   mediaLocks.set(tabId, next);
   return next;
 }
 
 async function getTabMedia(tabId) {
-  const key = "media_" + tabId;
-  return (await chrome.storage.session.get(key))[key] || [];
+  await (mediaLocks.get(tabId) || Promise.resolve());
+  return (await tabMedia(tabId)).slice();
 }
 
 function updateBadge(tabId, list) {
   const n = visibleMedia(list).length;
-  chrome.action.setBadgeBackgroundColor({ tabId, color: "#1f6feb" }).catch(() => {});
+  chrome.action.setBadgeBackgroundColor({ tabId, color: "#2b59c3" }).catch(() => {});
   chrome.action.setBadgeText({ tabId, text: n ? String(n) : "" }).catch(() => {});
 }
 
@@ -311,13 +410,15 @@ function visibleMedia(list) {
   });
 }
 
-chrome.tabs.onRemoved.addListener((tabId) => chrome.storage.session.remove("media_" + tabId));
-chrome.tabs.onUpdated.addListener((tabId, info) => {
-  if (info.status === "loading" && info.url) {
-    chrome.storage.session.remove("media_" + tabId);
-    chrome.action.setBadgeText({ tabId, text: "" }).catch(() => {});
-  }
-});
+chrome.tabs.onRemoved.addListener((tabId) => { forgetTab(tabId); mediaMem.delete(tabId); });
+// A new page in the tab clears its media list. Only a real page load counts: players and
+// ad scripts often change the address in place (history.pushState, #hash), and that used
+// to wipe the list of what the player had already loaded.
+chrome.webRequest.onBeforeRequest.addListener((d) => {
+  if (d.tabId < 0) return;
+  forgetTab(d.tabId);
+  chrome.action.setBadgeText({ tabId: d.tabId, text: "" }).catch(() => {});
+}, { urls: ["<all_urls>"], types: ["main_frame"] });
 
 // ---------------------------------------------------------------------------
 // building the list shown in the panel / popup
@@ -326,7 +427,8 @@ async function probe(m) {
   const c = probeCache.get(m.url);
   if (c && Date.now() - c.t < 120000) return c.res;
   const res = await api("/probe", { url: m.url, kind: m.kind, headers: m.headers || {}, userAgent: navigator.userAgent,
-                                    referrer: m.headers && m.headers.referer || m.frameUrl }, 15000);
+                                    referrer: m.headers && m.headers.referer || m.frameUrl }, 10000);
+  if (probeCache.size > 50) probeCache.delete(probeCache.keys().next().value);
   probeCache.set(m.url, { t: Date.now(), res });
   return res;
 }
@@ -338,26 +440,26 @@ async function entriesForTab(tabId, src, pageDrm) {
   }
   list = list.slice(-8).reverse();                       // newest first
   const st = await checkClient();
-  const out = [];
-  for (const m of list) {
-    if (m.drm) { out.push({ label: "Protected stream (DRM) - can't be downloaded", drm: true }); continue; }
+  // streams are checked by ADM all at once, not one after another
+  const groups = await Promise.all(list.map(async (m) => {
+    if (m.drm) return [{ label: "Protected stream (DRM) - can't be downloaded", drm: true }];
     if (m.kind === "http") {
       const ext = (extOf(m.url) || (m.ct || "").split("/")[1] || "file").toUpperCase();
-      out.push({ label: `${ext}  ${admFmtSize(m.size)}`.trim(), media: m });
-      continue;
+      return [{ label: `${ext}  ${admFmtSize(m.size)}`.trim(), media: m }];
     }
     if (st.online && st.approved) {
       try {
         const p = await probe(m);
-        if (p.drm) { out.push({ label: `Protected (${p.drm}) - can't be downloaded`, drm: true }); continue; }
-        for (const v of p.variants || []) {
-          out.push({ label: `${v.label}  ·  ${m.kind.toUpperCase()}${p.live ? " LIVE" : ""}`, media: m, variant: v.id });
-        }
-        continue;
+        if (p.drm) return [{ label: `Protected (${p.drm}) - can't be downloaded`, drm: true }];
+        const vs = (p.variants || []).map((v) => ({ label: `${v.label}  ·  ${m.kind.toUpperCase()}${p.live ? " LIVE" : ""}`, media: m, variant: v.id, parts: p.parts }));
+        if (vs.length) return vs;
       } catch (e) { /* fall through to a plain entry */ }
     }
-    out.push({ label: `${m.kind.toUpperCase()} stream`, media: m });
-  }
+    return [{ label: `${m.kind.toUpperCase()} stream`, media: m }];
+  }));
+  // variant playlists that a probed master already covers are not listed twice
+  const covered = new Set(groups.flat().flatMap((e) => e.parts || []));
+  const out = groups.flat().filter((e) => !(e.media && covered.has(e.media.url) && !e.parts)).map(({ parts, ...e }) => e);
   if (pageDrm && !out.some(e => e.media)) out.push({ label: "This video is DRM-protected", drm: true });
   return out;
 }
@@ -375,6 +477,7 @@ async function downloadEntry(entry, tab) {
 // ---------------------------------------------------------------------------
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   (async () => {
+    await ready;
     const tabId = msg.tabId || (sender.tab && sender.tab.id);
     const tab = sender.tab || (tabId ? await chrome.tabs.get(tabId).catch(() => null) : null);
     switch (msg.type) {

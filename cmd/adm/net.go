@@ -109,13 +109,43 @@ type Net struct {
 	timeout time.Duration
 }
 
+var (
+	netMu    sync.Mutex
+	netCache = map[string]*Net{}
+)
+
+// NewNet returns the HTTP client for these settings. Clients are shared, so the
+// connection opened while checking a link (or by an earlier download from the
+// same server) is reused instead of paying for a new TCP and TLS handshake.
 func NewNet(proxy string, timeoutSec int) *Net {
+	key := fmt.Sprintf("%s|%d", proxy, timeoutSec)
+	netMu.Lock()
+	defer netMu.Unlock()
+	if n := netCache[key]; n != nil {
+		return n
+	}
+	n := newNet(proxy, timeoutSec)
+	if len(netCache) > 8 { // settings changed many times: drop old clients
+		for k, old := range netCache {
+			old.client.CloseIdleConnections()
+			delete(netCache, k)
+		}
+	}
+	netCache[key] = n
+	return n
+}
+
+func newNet(proxy string, timeoutSec int) *Net {
 	tr := &http.Transport{
 		Proxy:                 http.ProxyFromEnvironment,
 		DialContext:           (&net.Dialer{Timeout: 20 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
 		TLSHandshakeTimeout:   20 * time.Second,
 		ResponseHeaderTimeout: time.Duration(timeoutSec) * time.Second,
+		MaxIdleConns:          128,
 		MaxIdleConnsPerHost:   32,
+		ForceAttemptHTTP2:     false,
+		ReadBufferSize:        256 << 10,
+		WriteBufferSize:       16 << 10,
 		IdleConnTimeout:       60 * time.Second,
 		DisableCompression:    true,
 		// one TCP connection per segment (HTTP/2 would squeeze them into one)

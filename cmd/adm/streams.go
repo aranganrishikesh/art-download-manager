@@ -570,6 +570,10 @@ type StreamProbe struct {
 	Live     bool      `json:"live"`
 	Duration float64   `json:"duration"`
 	Variants []Variant `json:"variants"`
+	// for a master playlist: the variant playlists it points to, so the browser
+	// extension can hide those when the player also requested them directly
+	Master bool     `json:"master,omitempty"`
+	Parts  []string `json:"parts,omitempty"`
 }
 
 func qualityLabel(h int, bw int64) string {
@@ -632,8 +636,15 @@ func probeStream(ctx context.Context, n *Net, rawurl string, headers map[string]
 				}
 				return vs[i].Bandwidth > vs[j].Bandwidth
 			})
+			out.Master = true
 			for _, v := range vs {
 				out.Variants = append(out.Variants, Variant{ID: v.ID, Label: qualityLabel(v.Height, v.Bandwidth), Height: v.Height, Bandwidth: v.Bandwidth})
+				out.Parts = append(out.Parts, v.URI)
+			}
+			for _, m := range pl.Media {
+				if u := m["URI"]; u != "" {
+					out.Parts = append(out.Parts, u)
+				}
 			}
 			return out, nil
 		}
@@ -723,7 +734,24 @@ func pickVariant(vs []pickable, id, preferred string) int {
 	return sorted[len(sorted)-1].idx
 }
 
+// findFFmpeg is called on every UI refresh, so the (slow, PATH-walking) lookup is cached for a while.
+var ffCache struct {
+	sync.Mutex
+	key, path string
+	at        time.Time
+}
+
 func findFFmpeg(cfgPath string) string {
+	ffCache.Lock()
+	defer ffCache.Unlock()
+	if ffCache.key == cfgPath && !ffCache.at.IsZero() && time.Since(ffCache.at) < 20*time.Second {
+		return ffCache.path
+	}
+	ffCache.key, ffCache.path, ffCache.at = cfgPath, lookFFmpeg(cfgPath), time.Now()
+	return ffCache.path
+}
+
+func lookFFmpeg(cfgPath string) string {
 	if cfgPath != "" {
 		if st, err := os.Stat(cfgPath); err == nil && !st.IsDir() {
 			return cfgPath

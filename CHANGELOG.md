@@ -5,6 +5,41 @@ All notable changes to Art Download Manager (ADM). The format follows [Keep a Ch
 
 ## [Unreleased]
 
+## [2.2.0] - 2026-12-12
+### Added
+- **Windows installer** (`ADM-Setup-2.2.0.exe`): installs per user without an administrator prompt, adds a Start menu
+  entry and an uninstaller in Settings → Apps, and optionally starts ADM with Windows (minimised to the
+  notification area) and adds a desktop shortcut. Updating closes a running ADM cleanly first. The portable
+  `ADM.exe` is still published.
+- `ADM.exe --quit` closes a running copy after saving (used by the installer).
+- Search box in the app window (Ctrl+F), and a *Match Windows* theme that follows the system light/dark setting
+  (the new default).
+### Fixed
+- Video hosts that play HLS inside an embedded player on another domain (for example LuluStream) showed no media in
+  the extension. The extension re-checked each playlist without the page's Referer; hosts that only serve their
+  own players refused that check, and the stream was dropped. Such streams are now kept and checked by ADM with
+  the page's own headers.
+- The extension recognises playlists whose address has `.m3u8` or `.mpd` mid-path or in the query, and playlists
+  under another name (such as `master.txt` sent as plain text) once their content is confirmed.
+- A page changing its address in place (history.pushState or a #hash, common in players and ad scripts) no longer
+  clears the list of media the player had already loaded; only a real page load does.
+- A quality list from a master playlist no longer also shows its variant playlists as separate entries.
+### Changed
+- Redesigned app window: command bar with the main actions, icon sidebar, roomier list, and a live bar in each
+  running download that shows the parts each connection is fetching.
+- Smoother app window: it only redraws what changed, polls less often when nothing is running, and refreshes at
+  once after an action. The server answers "nothing changed" with a tiny reply.
+- Faster downloads start: the connection used to check a link is reused for the first piece, and connections are
+  shared between downloads from the same server. Disk writes no longer hold up the other connections of a download,
+  and reads/writes use larger blocks.
+- The ffmpeg lookup is cached (it ran on every window refresh). The download list is written to disk every 3 seconds
+  during downloads instead of every second.
+- ADM saves its state when Windows signs out or shuts down.
+- Browser extension 1.2.0: hands downloads to ADM with one request instead of up to four, and takes over browser
+  downloads straight away when ADM is known to be running; checks several video streams at once; keeps the media
+  list in memory; pages and frames no longer wake the extension or contact ADM when they load; looks for new video
+  players at most every 400 ms instead of on every page change. Refreshed popup with dark mode.
+
 ## [2.1.1] - 2026-12-06
 ### Added
 - **Feedback** link in the app's status bar and in the extension popup. It opens the GitHub issue chooser.

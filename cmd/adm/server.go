@@ -17,6 +17,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/fnv"
+
 	adm "github.com/aranganrishikesh/art-download-manager"
 	"io"
 	"io/fs"
@@ -93,6 +95,7 @@ func (a *App) Serve(l net.Listener) {
 	mux.HandleFunc("/batch", a.ext(a.hBatch, true))
 	mux.HandleFunc("/probe", a.ext(a.hExtProbe, true))
 	mux.HandleFunc("/show", a.hShow)
+	mux.HandleFunc("/quit", a.hQuit)
 	// UI API
 	mux.HandleFunc("/api/", a.hAPI)
 	// UI files
@@ -198,6 +201,17 @@ func (a *App) hShow(w http.ResponseWriter, r *http.Request) {
 	}
 	go a.ShowMain()
 	writeJSON(w, 200, map[string]any{"ok": true})
+}
+
+// hQuit lets "ADM.exe --quit" (the installer) close a running copy. Web pages and
+// extensions always send an Origin header with a POST, so only local programs get here.
+func (a *App) hQuit(w http.ResponseWriter, r *http.Request) {
+	if r.Method != "POST" || r.Header.Get("Origin") != "" {
+		writeJSON(w, 403, map[string]any{"error": "not allowed"})
+		return
+	}
+	writeJSON(w, 200, map[string]any{"ok": true})
+	go quitApp()
 }
 
 type extHandler func(w http.ResponseWriter, r *http.Request, origin string, body map[string]any)
@@ -489,7 +503,20 @@ func (a *App) hAPI(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case path == "state":
 		a.lastUIPoll.Store(time.Now().UnixMilli())
-		writeJSON(w, 200, a.state())
+		// The window polls often; when nothing changed it gets a tiny "same" answer
+		// and skips redrawing.
+		b, _ := json.Marshal(a.state())
+		h := fnv.New64a()
+		h.Write(b)
+		tag := strconv.FormatUint(h.Sum64(), 36)
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store")
+		if r.URL.Query().Get("tag") == tag {
+			io.WriteString(w, `{"same":true,"tag":"`+tag+`"}`)
+			return
+		}
+		b = append(b[:len(b)-1], []byte(`,"tag":"`+tag+`"}`)...)
+		w.Write(b)
 	case strings.HasPrefix(path, "item/"):
 		it, pending := a.lookup(strings.TrimPrefix(path, "item/"))
 		if it == nil {
